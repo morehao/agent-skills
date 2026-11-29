@@ -1,0 +1,18 @@
+{
+  "meta": { "title": "足迹测试" },
+  "provinces": [
+    {
+      "adcode": "370000",
+      "slug": "shandong",
+      "cn": "山东",
+      "en": "SHANDONG",
+      "year_range": "2016 — 2022",
+      "cities": [
+        { "name": "济南", "date": "2022.08.18" },
+        { "name": "青岛", "date": "2016.06.09" },
+        { "name": "淄博" },
+        { "name": "烟台" }
+      ]
+    }
+  ]
+}

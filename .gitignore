@@ -13,3 +13,6 @@ docs/superpowers
 .superpowers
 .dsh/
 node_modules/
+
+# footprint-map geojson cache
+.fp_cache/

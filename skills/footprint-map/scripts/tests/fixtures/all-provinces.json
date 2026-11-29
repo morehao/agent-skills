@@ -1,0 +1,125 @@
+{
+  "meta": { "title": "城市足迹" },
+  "provinces": [
+    {
+      "adcode": "110000", "slug": "beijing", "cn": "北京", "en": "BEIJING",
+      "year_range": "2017",
+      "cities": [{ "name": "北京", "date": "2017.11.17" }]
+    },
+    {
+      "adcode": "120000", "slug": "tianjin", "cn": "天津", "en": "TIANJIN",
+      "year_range": "2018",
+      "cities": [{ "name": "天津", "date": "2018.04.15" }]
+    },
+    {
+      "adcode": "140000", "slug": "shanxi", "cn": "山西", "en": "SHANXI",
+      "year_range": "1994 — 2026",
+      "cities": [
+        { "name": "太原", "date": "2013.06" },
+        { "name": "大同", "date": "2015" },
+        { "name": "阳泉" },
+        { "name": "长治", "date": "2020.09.19" },
+        { "name": "晋城", "date": "1994" },
+        { "name": "朔州", "date": "2026.05.01" },
+        { "name": "晋中", "date": "2014" },
+        { "name": "运城", "date": "2021.10" },
+        { "name": "忻州", "date": "2017.10.01" },
+        { "name": "临汾", "date": "2026.05.04" },
+        { "name": "吕梁", "date": "2017" }
+      ]
+    },
+    {
+      "adcode": "370000", "slug": "shandong", "cn": "山东", "en": "SHANDONG",
+      "year_range": "2016 — 2022",
+      "cities": [
+        { "name": "济南", "date": "2022.08.18" },
+        { "name": "青岛", "date": "2016.06.09" },
+        { "name": "淄博" }, { "name": "枣庄" }, { "name": "东营" }, { "name": "烟台" },
+        { "name": "潍坊" }, { "name": "济宁" }, { "name": "泰安" }, { "name": "威海" },
+        { "name": "日照" }, { "name": "临沂" }, { "name": "德州" }, { "name": "聊城" },
+        { "name": "滨州" }, { "name": "菏泽" }
+      ]
+    },
+    {
+      "adcode": "410000", "slug": "henan", "cn": "河南", "en": "HENAN",
+      "year_range": "2019",
+      "cities": [
+        { "name": "郑州", "date": "2019.01.31" },
+        { "name": "开封" }, { "name": "洛阳" }, { "name": "平顶山" }, { "name": "安阳" },
+        { "name": "鹤壁" }, { "name": "新乡" }, { "name": "焦作" }, { "name": "濮阳" },
+        { "name": "许昌" }, { "name": "漯河" }, { "name": "三门峡" }, { "name": "南阳" },
+        { "name": "商丘" }, { "name": "信阳" }, { "name": "周口" }, { "name": "驻马店" },
+        { "name": "济源" }
+      ]
+    },
+    {
+      "adcode": "460000", "slug": "hainan", "cn": "海南", "en": "HAINAN",
+      "year_range": "2024",
+      "exclude": ["三沙"],
+      "cities": [
+        { "name": "海口", "date": "2024.01.24" },
+        { "name": "三亚", "date": "2024.01.21" },
+        { "name": "儋州" },
+        { "name": "五指山" }, { "name": "琼海" }, { "name": "文昌" },
+        { "name": "万宁", "date": "2024.01.22" },
+        { "name": "东方" }, { "name": "定安" }, { "name": "屯昌" }, { "name": "澄迈" },
+        { "name": "临高" }, { "name": "白沙" }, { "name": "昌江" }, { "name": "乐东" },
+        { "name": "陵水" }, { "name": "保亭" }, { "name": "琼中" }
+      ]
+    },
+    {
+      "adcode": "510000", "slug": "sichuan", "cn": "四川", "en": "SICHUAN",
+      "year_range": "2023",
+      "cities": [
+        { "name": "成都", "date": "2023.04.20" },
+        { "name": "自贡" }, { "name": "攀枝花" }, { "name": "泸州" }, { "name": "德阳" },
+        { "name": "绵阳" }, { "name": "广元" }, { "name": "遂宁" }, { "name": "内江" },
+        { "name": "乐山" }, { "name": "南充" }, { "name": "眉山" }, { "name": "宜宾" },
+        { "name": "广安" }, { "name": "达州" },
+        { "name": "雅安", "date": "2023.04.22" },
+        { "name": "巴中" }, { "name": "资阳" }, { "name": "阿坝" },
+        { "name": "甘孜", "date": "2023.04.22" },
+        { "name": "凉山" }
+      ]
+    },
+    {
+      "adcode": "540000", "slug": "xizang", "cn": "西藏", "en": "XIZANG",
+      "year_range": "2023",
+      "cities": [
+        { "name": "拉萨", "date": "2023.05.01" },
+        { "name": "日喀则" },
+        { "name": "昌都", "date": "2023.04.28" },
+        { "name": "林芝", "date": "2023.04.30" },
+        { "name": "山南" },
+        { "name": "那曲", "date": "2023.05.06" },
+        { "name": "阿里" }
+      ]
+    },
+    {
+      "adcode": "610000", "slug": "shaanxi", "cn": "陕西", "en": "SHAANXI",
+      "year_range": "2015 — 2026",
+      "cities": [
+        { "name": "西安", "date": "2015" },
+        { "name": "铜川", "date": "2026.10.24" },
+        { "name": "宝鸡", "date": "2023.05.09" },
+        { "name": "咸阳", "date": "2024.08.10" },
+        { "name": "渭南", "date": "2026.04.04" },
+        { "name": "延安" },
+        { "name": "汉中", "date": "2023.04.19" },
+        { "name": "榆林" },
+        { "name": "安康", "date": "2026.11.21" },
+        { "name": "商洛", "date": "2026.08.22" }
+      ]
+    },
+    {
+      "adcode": "630000", "slug": "qinghai", "cn": "青海", "en": "QINGHAI",
+      "year_range": "2023",
+      "cities": [
+        { "name": "西宁" }, { "name": "海东" }, { "name": "海北" }, { "name": "黄南" },
+        { "name": "海南", "date": "2023.05.08" },
+        { "name": "果洛" }, { "name": "玉树" },
+        { "name": "海西", "date": "2023.05.07" }
+      ]
+    }
+  ]
+}
