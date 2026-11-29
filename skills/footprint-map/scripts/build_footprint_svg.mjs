@@ -349,6 +349,11 @@ function detachedParts(feature, proj, opts = {}) {
     if (dist < minDistPx) continue; // 紧贴主体的不算飞地
     out.push({ anchor: p.centroid, rings: p.rings });
   }
+  //  archipelago 保护：本函数只为「单一的飞地/离岛」补一个说明标签。
+  //  当显著分离的部分有多个（如舟山群岛、多岛组成的县级市）时，逐个补标会把同一地名
+  //  重复铺满整片海面（一个「舟山」变十来个）。多块结构不是飞地，主体已有主标签、
+  //  各岛已着色，无需再补——故仅当分离部分恰好 1 个时才返回。
+  if (out.length > 1) return [];
   return out;
 }
 
