@@ -31,7 +31,7 @@
 
 - 到访：第一行城市名（21px 700 `ink`），第二行日期（14.5px 等宽 `accent`），
   第二行 y = 第一行 y + 行高（约 date_size+5）。
-- 未到访：第一行城市名（19px 600 `muted`），第二行「未到访」（12.5px `muted`）。
+- 未到访：**只标城市名一行**（19px 600 `muted`），不加「未到访」副行——颜色已表达未到访语义。
 - 所有文字带 paper 描边遮罩：`paint-order="stroke" stroke="{paper}" stroke-width="4"`，
   这样压在地图描边上也清晰可读。
 
