@@ -13,7 +13,8 @@ git clone git@github.com:morehao/agent-skills.git && cd agent-skills
 
 # ① 发布技能到本源（改完本仓、push 之后都要跑）
 npx -y skills add morehao/agent-skills --skill git-kit --skill handoff --skill disk-cleanup \
-  --skill project-insight --skill project-wiki --skill tech-design --skill resume-griller -g -a universal -y
+  --skill project-insight --skill project-wiki --skill tech-design --skill resume-griller \
+  --skill footprint-map -g -a universal -y
 
 # ② 分发软链：本源 -> opencode / dsh 的技能目录
 ./scripts/skills-fanout.sh
@@ -35,7 +36,7 @@ node scripts/check-opencode-commands.mjs
 ## 目录
 
 - `commands-opencode/` — opencode 斜杠指令（`git/*.md` + `handoff.md` + `cleanup.md`）
-- `skills/` — 技能：git-kit、handoff、project-insight、project-wiki、tech-design、tech-design-research、resume-griller、disk-cleanup
+- `skills/` — 技能：git-kit、handoff、project-insight、project-wiki、tech-design、tech-design-research、resume-griller、disk-cleanup、footprint-map
 - `docs/` — 安装、技能、git-kit 工作流
 - `scripts/` — 分发（`skills-fanout.sh`）+ opencode / dsh 接入 + 命令契约校验（技能发布用 `skills` CLI，见下）
 
@@ -70,6 +71,7 @@ node scripts/check-opencode-commands.mjs
 | [`tech-design-research`](skills/tech-design-research/SKILL.md) | 调研驱动的技术方案：先对标开源实现取证，再用 tech-design 骨架写第一版 |
 | [`resume-griller`](skills/resume-griller/SKILL.md) | 应聘者简历 → 面试官手册：题源取证、四级答案锚点、评分与面评草稿 |
 | [`disk-cleanup`](skills/disk-cleanup/SKILL.md) | 磁盘空间回收与本地数据瘦身：先查询、用户勾选后只删所选，用户数据只报告 |
+| [`footprint-map`](skills/footprint-map/SKILL.md) | 行政区足迹地图 SVG：按到访/未到访着色、就地标注城市与日期；单一投影等比缩放不变形，默认到地级市 |
 
 > 配图另用**外部技能** [`diagram-design`](https://github.com/cathrynlavery/diagram-design)（45 种图型，HTML + 内联 SVG）：本仓不 vendor、不改它，按上游方式自行安装。
 
