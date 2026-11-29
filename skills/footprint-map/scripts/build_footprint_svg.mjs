@@ -477,11 +477,11 @@ export function buildSvg(featuresIn, citiesIn, opts = {}) {
         skin.unvisited_name_size, skin.unvisited_sub_size);
       labels.push(['u', c.name, '未到访', cx, cy]);
     }
-    // 飞地/离岛：给显著分离的部分补一个「<名>（飞地）」小标签，避免出现无字的亮块
+    // 飞地/离岛：给显著分离的部分补一个同名小标签（只标地名，不加「飞地」副行），避免无字亮块
     for (const dp of detachedParts(f, proj)) {
-      const [cx, cy] = placer.place(c.name, '飞地', dp.anchor, dp.rings,
+      const [cx, cy] = placer.place(c.name, null, dp.anchor, dp.rings,
         skin.enclave_name_size, skin.enclave_sub_size);
-      labels.push(['e', c.name, '飞地', cx, cy]);
+      labels.push(['e', c.name, null, cx, cy]);
     }
   }
 
@@ -510,16 +510,12 @@ export function buildSvg(featuresIn, citiesIn, opts = {}) {
         `stroke="${skin.date_halo_color}" stroke-width="${skin.date_halo_width}" ` +
         `stroke-linejoin="round">${sub}</text>`);
     } else if (kind === 'e') {
-      // 飞地/离岛：稍小字号，名字 + 「飞地」副行，风格随该要素到访状态（此处仅到访区有飞地场景）
-      const ns = skin.enclave_name_size, ss = skin.enclave_sub_size;
+      // 飞地/离岛：只标地名（与主体同名），不加「飞地」副行——飞地本就是同一行政区的一部分
+      const ns = skin.enclave_name_size;
       out.push(`<text x="${round1(cx)}" y="${round1(cy)}" text-anchor="middle" ` +
         `font-size="${ns}" font-weight="700" fill="${skin.ink}" ` +
         `paint-order="stroke" stroke="${skin.label_halo_color}" stroke-width="${halo}" ` +
         `stroke-linejoin="round">${name}</text>`);
-      out.push(`<text x="${round1(cx)}" y="${round1(cy + ss + 3)}" text-anchor="middle" ` +
-        `font-size="${ss}" fill="${skin.muted}" paint-order="stroke" ` +
-        `stroke="${skin.label_halo_color}" stroke-width="${halo}" ` +
-        `stroke-linejoin="round">${sub}</text>`);
     } else {
       const ns = skin.unvisited_name_size, ss = skin.unvisited_sub_size;
       out.push(`<text x="${round1(cx)}" y="${round1(cy)}" text-anchor="middle" ` +
