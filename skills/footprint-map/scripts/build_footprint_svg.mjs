@@ -200,6 +200,17 @@ export function normName(name) {
   return name;
 }
 
+// 全国概览区名清洗：去掉「省」后缀和自治区里的民族名（保留「自治区」）
+//   山东省 → 山东 ； 内蒙古自治区 → 内蒙古自治区 ； 广西壮族自治区 → 广西自治区 ；
+//   宁夏回族自治区 → 宁夏自治区 ； 香港特别行政区 → 香港特别行政区 ； 北京市 → 北京市（直辖市保留）。
+export function fullAdminName(norm, rawName) {
+  let base = rawName || norm || '';
+  if (!base) return base;
+  base = base.replace(/(壮族|回族|维吾尔族|蒙古族|藏族)?自治区$/, '自治区');
+  if (base.endsWith('省')) base = base.slice(0, -1);
+  return base;
+}
+
 function matchFeature(features, cityName) {
   const tn = normName(cityName);
   const exact = features.filter((f) => normName(f.properties.name) === tn);
@@ -640,8 +651,9 @@ export function buildOverviewSvg(provFeatures, provinceStats, opts = {}) {
     if (isVisited(f) && !st.municipality) {
       sub = `${st.visited}/${st.total !== undefined ? st.total : st.visited} 市`;
     }
-    const [cx, cy] = placer.place(nm, sub, anchor, rings, nsize, skin.overview_sub_size);
-    labels.push([nm, sub, cx, cy, nsize, isVisited(f)]);
+    const label = fullAdminName(nm, f.properties.name);
+    const [cx, cy] = placer.place(label, sub, anchor, rings, nsize, skin.overview_sub_size);
+    labels.push([label, sub, cx, cy, nsize, isVisited(f)]);
   }
 
   const halo = skin.label_halo;
