@@ -489,9 +489,9 @@ export function buildSvg(featuresIn, citiesIn, opts = {}) {
         skin.visited_name_size, skin.visited_date_size);
       labels.push(['v', c.name, date, cx, cy]);
     } else {
-      const [cx, cy] = placer.place(c.name, '未到访', anchor, rings,
-        skin.unvisited_name_size, skin.unvisited_sub_size);
-      labels.push(['u', c.name, '未到访', cx, cy]);
+      const [cx, cy] = placer.place(c.name, null, anchor, rings,
+        skin.unvisited_name_size, 0);
+      labels.push(['u', c.name, null, cx, cy]);
     }
     // 飞地/离岛：给显著分离的部分补一个同名小标签（只标地名，不加「飞地」副行），避免无字亮块
     for (const dp of detachedParts(f, proj)) {
@@ -533,15 +533,11 @@ export function buildSvg(featuresIn, citiesIn, opts = {}) {
         `paint-order="stroke" stroke="${skin.label_halo_color}" stroke-width="${halo}" ` +
         `stroke-linejoin="round">${name}</text>`);
     } else {
-      const ns = skin.unvisited_name_size, ss = skin.unvisited_sub_size;
+      const ns = skin.unvisited_name_size;
       out.push(`<text x="${round1(cx)}" y="${round1(cy)}" text-anchor="middle" ` +
         `font-size="${ns}" font-weight="600" fill="${skin.muted}" ` +
         `paint-order="stroke" stroke="${skin.label_halo_color}" stroke-width="${halo}" ` +
         `stroke-linejoin="round">${name}</text>`);
-      out.push(`<text x="${round1(cx)}" y="${round1(cy + ss + 4)}" text-anchor="middle" ` +
-        `font-size="${ss}" fill="${skin.muted}" paint-order="stroke" ` +
-        `stroke="${skin.label_halo_color}" stroke-width="${halo}" ` +
-        `stroke-linejoin="round">${sub}</text>`);
     }
   }
   out.push('</svg>');
