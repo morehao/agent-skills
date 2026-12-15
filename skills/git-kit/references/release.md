@@ -176,10 +176,28 @@ release: v1.2.0
 | 原文层**必须保留**并折叠 | 审计、grep、复核都靠它 |
 
 ```bash
-RAW="$(mktemp)"        # 原文层：changelog.sh 的原样输出
-SUMMARY="$(mktemp)"    # 摘要层：你写的 Markdown（## 本次发布 + 各组）
-BODY="$(mktemp)"       # tag 注记正文 + Release body
-TAG_MSG="$(mktemp)"    # tag 注记：首行 release: <tag> + 空行 + BODY
+# 每单一个目录：并发发版互不覆盖，收尾只删自己那份
+TOP="$(git rev-parse --show-toplevel 2>/dev/null || true)"
+TMPX=""
+# ① 首选工作区内的 .git/（不进版本控制、不脏 git status）；worktree/submodule 下 .git 是文件 → 这里失败
+if [ -n "$TOP" ]; then
+  mkdir -p "$TOP/.git/git-kit-tmp" 2>/dev/null || true
+  TMPX="$(mktemp -d "$TOP/.git/git-kit-tmp/run.XXXXXX" 2>/dev/null || true)"
+fi
+# ② 兜底：系统临时目录（可能是 /tmp，也可能是 Windows 的 %TEMP%）
+[ -n "$TMPX" ] || TMPX="$(mktemp -d 2>/dev/null || true)"
+# ③ 探写：写不进去就停，别把「路径给了工具但写不了」留到后面才发现
+if [ -z "$TMPX" ] || ! { : > "$TMPX/.probe" && rm -f "$TMPX/.probe"; } 2>/dev/null; then
+  echo "无法创建可写临时目录，停止：请换到可写工作区重跑，或手工指定可写路径" >&2
+  exit 1
+fi
+RAW="$TMPX/release.raw.md"           # 原文层：changelog.sh 的原样输出
+SUMMARY="$TMPX/release.summary.md"   # 摘要层：你写的 Markdown（## 本次发布 + 各组）
+BODY="$TMPX/release.body.md"         # tag 注记正文 + Release body
+TAG_MSG="$TMPX/release.tagmsg"       # tag 注记：首行 release: <tag> + 空行 + BODY
+# 交给写文件的工具时用这个路径：工作区内时已是 C:/repo/.git/... ；
+# 走 ② 兜底时 cygpath 把 /tmp/... 翻成 C:/Users/.../Temp/...
+printf 'TMPX=%s\n' "$(cygpath -am "$TMPX" 2>/dev/null || printf '%s' "$TMPX")"
 
 bash scripts/changelog.sh --from "${LATEST_TAG}" --to "${BASE_REF}" --link-to "${TARGET_TAG}" > "$RAW"
 
@@ -204,7 +222,12 @@ fi
 cat "$TAG_MSG"         # 作为计划卡正文展示；决策走下面的选项
 ```
 
-摘要层文件若写不进系统临时目录（部分工具把写入范围限制在工作区），改用 `$(git rev-parse --git-dir)/` 下的路径——`.git/` 不进版本控制，也不会让工作区变脏。
+回执出完后用 `rm -rf "$TMPX"` 只删本次目录。保留父目录 `git-kit-tmp/`，其他发布任务可能还在使用它。手工清理时先列出超过 3 天的 `run.*` 子目录，确认没有在用的任务后再逐个删除。
+
+```bash
+TOP="$(git rev-parse --show-toplevel)" || exit 1
+find "$TOP/.git/git-kit-tmp" -mindepth 1 -maxdepth 1 -type d -name 'run.*' -mtime +3 -print
+```
 
 首个版本去掉 `--from`。**`--link-to` 不可省**：`--to` 是 `origin/main` 这类远端跟踪名，直接塞进 compare 链接会得到 404；`--link-to` 指向即将打的 tag，推送后链接即有效。compare 链接按平台生成（GitHub/Gitea `/compare/`、GitLab `/-/compare/`；平台未知则不生成链接）。
 

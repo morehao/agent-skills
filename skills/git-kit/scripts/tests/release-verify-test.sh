@@ -12,10 +12,13 @@ set -u
 TESTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 VERIFY="${TESTS_DIR}/../release-verify.sh"
 [ -f "$VERIFY" ] || { echo "找不到 ${VERIFY}" >&2; exit 1; }
+. "$TESTS_DIR/lib/test-env.sh"
 
 PASS=0
 FAIL=0
+SKIP=0
 ok() { PASS=$((PASS + 1)); printf 'ok   %s\n' "$1"; }
+skip() { SKIP=$((SKIP + 1)); printf 'SKIP %s\n' "$1"; }
 bad() {
   FAIL=$((FAIL + 1))
   printf 'FAIL %s\n' "$1"
@@ -51,8 +54,12 @@ git -C "$REPO" remote add origin git@github.com:example/repo.git
 
 BIN="$TMP/bin"
 mkdir -p "$BIN"
-TEST_PATH="$BIN:/usr/bin:/bin:/usr/sbin:/sbin"
-NO_CLI_PATH="/usr/bin:/bin:/usr/sbin:/sbin"
+TEST_PATH="$BIN:$(git_kit_tool_path)"
+[ -n "$(git_kit_tool_path)" ] || { echo "工具路径探测为空" >&2; exit 1; }
+NO_CLI_PATH="$(git_kit_no_cli_path)"
+JQ_BIN="$(command -v jq || true)"
+[ -n "$JQ_BIN" ] || { echo "需要 jq：macOS brew install jq / Windows winget install jqlang.jq" >&2; exit 1; }
+export JQ_BIN
 
 # ---------- 桩：gh ----------
 cat > "$BIN/gh" <<'STUB'
@@ -63,7 +70,7 @@ for a in "$@"; do
   [ "$prev" = "--jq" ] && jq_expr="$a"
   prev="$a"
 done
-apply() { /usr/bin/jq -r "$jq_expr"; }
+apply() { "$JQ_BIN" -r "$jq_expr" | tr -d '\r'; }
 
 case "$1 $2" in
   "run list")
@@ -84,6 +91,7 @@ case "$1 $2" in
   "run watch")
     [ -n "${GH_WATCH_LOG:-}" ] && echo "$*" >> "$GH_WATCH_LOG"
     [ -n "${GH_WATCH_FAIL:-}" ] && exit 1
+    [ -n "${GH_WATCH_SLEEP:-}" ] && exec sleep "${GH_WATCH_SLEEP}"
     exit 0
     ;;
   "release view")
@@ -107,7 +115,7 @@ for a in "$@"; do
   [ "$prev" = "--jq" ] && jq_expr="$a"
   prev="$a"
 done
-apply() { /usr/bin/jq -r "$jq_expr"; }
+apply() { "$JQ_BIN" -r "$jq_expr" | tr -d '\r'; }
 
 case "$1 $2" in
   "ci list")
@@ -189,7 +197,7 @@ reset_state() {
   export GH_WATCH_LOG="$TMP/state/watch.log"
   export CURL_LOG="$TMP/state/curl.log"
   export NPM_LOG="$TMP/state/npm.log"
-  unset GH_LIST_FAIL GH_VIEW_RUNNING_FIRST GH_WATCH_FAIL GH_RELEASE_MISSING
+  unset GH_LIST_FAIL GH_VIEW_RUNNING_FIRST GH_WATCH_FAIL GH_WATCH_SLEEP GH_RELEASE_MISSING
   unset GL_RUNNING_FIRST GL_RELEASE_MISSING CURL_CODE NPM_RC 2>/dev/null || true
   export GH_RUN_LIST_JSON='[]'
   export GH_RUN_VIEW_JSON='{}'
@@ -275,11 +283,15 @@ assert_contains "$(cat "$NPM_LOG" 2>/dev/null)" "--cache" "npm 回退带隔离 -
 
 # 6. CLI 缺失（PATH 无 gh/glab）
 reset_state
-run_verify "$NO_CLI_PATH" --platform github --tag v1.2.3 --repo example/repo --no-npm
-assert_rc 3 "CLI 缺失"
-assert_kv "$OUT" "CI_STATUS=unknown" "CLI 缺失 CI unknown"
-assert_kv "$OUT" "RELEASE_STATUS=unknown" "CLI 缺失 Release unknown"
-assert_contains "$(printf '%s\n' "$OUT" | grep '^VERIFY_REASONS=')" "cli-missing" "原因含 cli-missing"
+if PATH="$NO_CLI_PATH" command -v git >/dev/null 2>&1; then
+  run_verify "$NO_CLI_PATH" --platform github --tag v1.2.3 --repo example/repo --no-npm
+  assert_rc 3 "CLI 缺失"
+  assert_kv "$OUT" "CI_STATUS=unknown" "CLI 缺失 CI unknown"
+  assert_kv "$OUT" "RELEASE_STATUS=unknown" "CLI 缺失 Release unknown"
+  assert_contains "$(printf '%s\n' "$OUT" | grep '^VERIFY_REASONS=')" "cli-missing" "原因含 cli-missing"
+else
+  skip "cli-missing：本机 git 与 gh/glab 同目录，剔除后连 git 都没了；无法在不复制原生二进制的前提下隔离"
+fi
 
 # 7. 无 host / 平台 unknown
 reset_state
@@ -392,11 +404,24 @@ run_verify "$TEST_PATH" --platform github --tag v1.2.3 --no-ci --no-release --no
 assert_rc 0 "--no-npm 跳过探测"
 assert_kv "$OUT" "PROBE_STATUS=skipped" "probe skipped"
 
+# 19. 超时：gh run watch 挂住 → run_with_timeout 到点返回，轮询兜底落 timeout
+#     （这条覆盖 release-verify.sh 的 kill/watch 超时路径，之前完全没测到）
+reset_state
+export GH_RUN_VIEW_JSON="$GH_RUNNING"
+export GH_WATCH_SLEEP=10
+start=$SECONDS
+run_verify "$TEST_PATH" --platform github --tag v1.2.3 --run-id 101 --no-npm --timeout 2 --interval 1
+elapsed=$((SECONDS - start))
+assert_rc 2 "流水一直 running → 超时"
+assert_kv "$OUT" "CI_STATUS=timeout" "CI_STATUS=timeout"
+[ "$elapsed" -le 6 ] && ok "2s 超时、6s 内返回（${elapsed}s）" || bad "6s 内返回" "实际 ${elapsed}s"
+[ -s "$GH_WATCH_LOG" ] && ok "确实走过 gh run watch" || bad "确实走过 watch" "没调用"
+
 # ---------- 汇总 ----------
 echo
 if [ "$FAIL" -eq 0 ]; then
-  echo "全部通过：${PASS} 条断言"
+  echo "全部通过：${PASS} 条断言（跳过 ${SKIP} 条）"
   exit 0
 fi
-echo "失败：${FAIL} 条（通过 ${PASS} 条）"
+echo "失败：${FAIL} 条（通过 ${PASS} 条，跳过 ${SKIP} 条）"
 exit 1

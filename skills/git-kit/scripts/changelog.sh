@@ -29,6 +29,8 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib/remote.sh
 . "${SCRIPT_DIR}/lib/remote.sh"
+# shellcheck source=lib/repo-path.sh
+. "${SCRIPT_DIR}/lib/repo-path.sh"
 
 FROM=""
 TO=""
@@ -56,7 +58,7 @@ usage() {
   --repo-url <url> 覆盖远端 URL（自建/夹具用；与 --remote 互斥，优先本参数）
   --platform <p>   覆盖平台判定：github|gitlab|gitea|unknown（unknown = 不生成链接）
   --version <v>    版本号；用于 CHANGELOG 小节标题（与 --write 搭配）
-  --write <path>   把结果写进 CHANGELOG 文件（插入到首个 `## ` 小节之前）
+  --write <path>   写入仓内相对路径的 CHANGELOG 文件（插入到首个 `## ` 小节之前）
   --date <Y-M-D>   标题里的日期（默认今天，便于测试）
   -h, --help
 EOF
@@ -76,7 +78,7 @@ while [ $# -gt 0 ]; do
     --repo-url) REPO_URL="${2:-}"; shift 2 ;;
     --platform) PLATFORM_OVERRIDE="${2:-}"; shift 2 ;;
     --version) VERSION="${2:-}"; shift 2 ;;
-    --write) WRITE="${2:-}"; shift 2 ;;
+    --write) WRITE="$(git_kit_repo_file "$1" "${2:-}")"; shift 2 ;;
     --date) DATE="${2:-}"; shift 2 ;;
     -h|--help) usage; exit 0 ;;
     *) die "未知参数 $1（-h 查看用法）" ;;
@@ -95,6 +97,18 @@ if [ -n "$WRITE" ] && [ -z "$VERSION" ]; then die "--write 需要同时给 --ver
 
 ROOT="$(git rev-parse --show-toplevel 2>/dev/null)" || die "当前目录不在 git 仓库内"
 cd "$ROOT"
+
+if [ -n "$WRITE" ]; then
+  # 拒绝经符号链接写到仓外；显式加 ./ 避免文件名被 grep、awk 等当成选项。
+  case "$WRITE" in -*|*=*) WRITE="./$WRITE" ;; esac
+  parent="$(cd -P -- "$(dirname "./$WRITE")" && pwd -P)" || die "--write 的父目录不存在或不可访问"
+  physical_root="$(pwd -P)"
+  case "$parent/" in
+    "${physical_root%/}/"*) ;;
+    *) die "--write 不能跳出仓库" ;;
+  esac
+  [ ! -L "$WRITE" ] && [ ! -d "$WRITE" ] || die "--write 目标不能是符号链接或目录"
+fi
 
 git rev-parse --verify -q "$TO" >/dev/null || die "目标 ref 不存在：${TO}"
 if [ -n "$FROM" ]; then

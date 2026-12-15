@@ -17,6 +17,7 @@ set -u
 TESTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PRE="${TESTS_DIR}/../release-preflight.sh"
 [ -f "$PRE" ] || { echo "找不到 ${PRE}" >&2; exit 1; }
+. "$TESTS_DIR/lib/test-env.sh"
 
 PASS=0
 FAIL=0
@@ -92,8 +93,9 @@ run_pre() {
   RC=$?
 }
 
-REAL_PATH="/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin"
-command -v git >/dev/null 2>&1 || { echo "找不到 git，无法跑夹具" >&2; exit 1; }
+REAL_PATH="$(git_kit_tool_path)"
+[ -n "$REAL_PATH" ] && PATH="$REAL_PATH" command -v git >/dev/null 2>&1 \
+  || { echo "PATH 里找不到 git，无法跑夹具" >&2; exit 1; }
 
 echo "== release-preflight.sh 夹具回归 =="
 
@@ -379,7 +381,8 @@ run_pre "$REAL_PATH" --tag v1.0.0 --platform github
 assert_kv "$OUT" "EFFECT_RELEASE=workflow" "EFFECT_RELEASE=workflow"
 assert_kv "$OUT" "CI_SYSTEM=github" "CI_SYSTEM=github"
 
-# 21. 零 node 依赖
+# 21. 零 node 依赖：放一个「一被调用就失败」的 node 桩，等价于 PATH 里没有 node。
+#     （别用 ln -sf 复制原生可执行文件拼最小 PATH：Git Bash 下复制 exe 会丢 DLL 搜索路径 → exit 127。）
 new_repo
 printf 'version: 1.2.3\n' | w RELEASE_NOTES.txt
 commit_all
@@ -387,11 +390,13 @@ tag v1.2.2
 wire_remote
 NO_NODE_BIN="$TMP/no-node-bin"
 mkdir -p "$NO_NODE_BIN"
-for c in git awk sed grep tr head cut mktemp rm cat date sort dirname env bash sh uname id; do
-  p="$(command -v "$c" 2>/dev/null || true)"
-  [ -n "$p" ] && ln -sf "$p" "$NO_NODE_BIN/$c"
-done
-run_pre "$NO_NODE_BIN" --version 1.2.3 --version-file RELEASE_NOTES.txt
+cat > "$NO_NODE_BIN/node" <<'STUB'
+#!/usr/bin/env bash
+echo "git-kit scripts must not call node" >&2
+exit 127
+STUB
+chmod +x "$NO_NODE_BIN/node"
+run_pre "$NO_NODE_BIN:$REAL_PATH" --version 1.2.3 --version-file RELEASE_NOTES.txt
 assert_rc 0 "无 node 也能跑"
 assert_kv "$OUT" "STATE=READY" "无 node 时 STATE=READY"
 assert_kv "$OUT" "VERSION=1.2.3" "无 node 时仍读到声明版本"
@@ -444,6 +449,61 @@ assert_contains "$(kv WARN)" "version-declaration-unverified" "WARN 提示未回
 run_pre "$REAL_PATH" --version 1.2.3 --version-file internal/version.go --require-version-match
 assert_rc 2 "严格模式下注入型阻断"
 assert_kv "$OUT" "BLOCKERS=version-not-in-declared-file" "严格模式 BLOCKERS"
+
+# 26. 仓内路径参数：Windows 反斜杠先归一（再回查）；盘符绝对路径与 .. 穿越一律拒绝
+new_repo
+printf '1.2.3\n' | w src/VERSION
+printf '## [v1.2.3] - 2026-10-22\n' | w docs/history.md
+commit_all
+tag v1.2.2
+wire_remote
+run_pre "$REAL_PATH" --version 1.2.3 --version-file 'src\VERSION' --changelog 'docs\history.md'
+assert_rc 0 "反斜杠路径归一后可回查"
+assert_kv "$OUT" "VERSION_IN_FILE=yes" "反斜杠 --version-file 回查通过"
+assert_kv "$OUT" "CHANGELOG=docs/history.md" "反斜杠 --changelog 归一为 /"
+run_pre "$REAL_PATH" --version 1.2.3 --version-file 'C:/x/VERSION'
+assert_rc 1 "盘符绝对路径被拒"
+assert_contains "$OUT" "必须是仓内相对路径" "盘符拒绝原因"
+run_pre "$REAL_PATH" --version 1.2.3 --version-file '..\..\x'
+assert_rc 1 "反斜杠 .. 穿越被拒"
+assert_contains "$OUT" "不能跳出仓库" "穿越拒绝原因"
+
+# 27. 显式给了路径就必须校验，不能在剥去 ./ 后回退到「未声明」。
+run_pre "$REAL_PATH" --version 1.2.3 --version-file '.\' --require-version-match
+assert_rc 1 "严格模式拒绝仅含当前目录的版本文件"
+assert_contains "$OUT" "必须指定文件路径" "空版本路径拒绝原因"
+run_pre "$REAL_PATH" --version 1.2.3 --changelog '././'
+assert_rc 1 "空 CHANGELOG 不回退到自动探测"
+run_pre "$REAL_PATH" --version 1.2.3 --changelog '.\C:\history.md'
+assert_contains "$OUT" "必须是仓内相对路径" "剥离前缀后仍拒绝盘符"
+run_pre "$REAL_PATH" --version 1.2.3 --version-file ''
+assert_rc 1 "显式空参数不能绕过校验"
+
+# 28. 回查与写入共用仓内校验。用独立版本号，避免已有 CHANGELOG 小节干扰。
+run_write() {
+  OUT="$(cd "$REPO" && bash "$TESTS_DIR/../changelog.sh" --to HEAD --version v1.2.4 --write "$1" 2>&1)"
+  RC=$?
+}
+run_write '../outside.md'
+assert_rc 1 "CHANGELOG 拒绝写到仓外"
+run_write './C:/history.md'
+assert_rc 1 "CHANGELOG 拒绝隐藏盘符"
+run_write 'docs\history.md'
+assert_rc 0 "CHANGELOG 写入成功"
+case "$OSTYPE" in
+  msys*|cygwin*|win32*)
+    assert_contains "$(cat "$REPO/docs/history.md")" '## [v1.2.4]' "Windows 写入子目录"
+    run_write '..\outside.md'
+    assert_rc 1 "Windows 拒绝反斜杠穿越"
+    ;;
+  *)
+    assert_contains "$(cat "$REPO/docs\history.md")" '## [v1.2.4]' "POSIX 保留文件名中的反斜杠"
+    assert_not_contains "$(cat "$REPO/docs/history.md")" '## [v1.2.4]' "POSIX 不改写同名子目录文件"
+    ln -s "$TMP" "$REPO/link"
+    run_write 'link/outside.md'
+    assert_rc 1 "拒绝通过符号链接写到仓外"
+    ;;
+esac
 
 # ---------- 汇总 ----------
 echo

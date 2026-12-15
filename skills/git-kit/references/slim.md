@@ -19,7 +19,7 @@
 
 因此脚本额外做两步清理（对只读仓库是安全的，需要时 `git fetch` / `git fetch --tags` 即可恢复）：
 
-- **清理远端跟踪引用**：仅保留 `origin/<当前分支>` 与 `origin/HEAD`，删除其余 `refs/remotes/origin/*`（含 `packed-refs` 中的条目）。
+- **清理远端跟踪引用**：保留 `origin/<当前分支>`、`origin/HEAD` 和它指向的默认分支。其余 `origin` 跟踪引用由 `git update-ref` 批量删除，兼容已打包的引用和带斜杠的分支名。
 - **清理旧 tag**：删除**创建时间早于保留深度 `N` 天**的 tag（判定标准：按创建时间，用 unix 时间戳比较，避免字符串时间格式的坑）。
 
 ## 脚本内部执行流程（供参考/排障）
@@ -31,7 +31,7 @@
 5. 解析保留深度（默认 `30 days ago`；`N` 天联动到 tag 清理的 cutoff）
 6. 浅拉取：`git fetch --shallow-since=<深度> --prune origin <当前分支>`
 7. 本地分支对齐远端（`git merge --ff-only`，失败则 `git reset --soft`）
-8. **清理远端跟踪引用**（仅留 `origin/<当前分支>` 与 `origin/HEAD`）
+8. **清理远端跟踪引用**（保留当前分支、默认分支与 `origin/HEAD`）
 9. **清理 `N` 天前创建的旧 tag**
 10. 收缩 reflog 并 gc（**顺序必须在清理引用/tag 之后**、用非 aggressive：`git reflog expire --expire=now --all` + `git gc --prune=now`）
 11. 恢复本地改动（`git stash pop`）

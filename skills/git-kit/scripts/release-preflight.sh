@@ -52,6 +52,8 @@ die() { echo "错误：$*" >&2; exit 1; }
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib/remote.sh
 . "${SCRIPT_DIR}/lib/remote.sh"
+# shellcheck source=lib/repo-path.sh
+. "${SCRIPT_DIR}/lib/repo-path.sh"
 
 REMOTE=""
 EXPLICIT_VERSION=""
@@ -67,10 +69,10 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --remote) REMOTE="${2:-}"; shift 2 ;;
     --version) EXPLICIT_VERSION="${2:-}"; shift 2 ;;
-    --version-file) VERSION_FILE="${2:-}"; shift 2 ;;
+    --version-file) VERSION_FILE="$(git_kit_repo_file "$1" "${2:-}")"; shift 2 ;;
     --tag) EXPLICIT_TAG="${2:-}"; shift 2 ;;
     --require-version-match) REQUIRE_MATCH=1; shift ;;
-    --changelog) CHANGELOG_OVERRIDE="${2:-}"; shift 2 ;;
+    --changelog) CHANGELOG_OVERRIDE="$(git_kit_repo_file "$1" "${2:-}")"; shift 2 ;;
     --platform) PLATFORM_OVERRIDE="${2:-}"; shift 2 ;;
     --no-fetch) DO_FETCH=0; shift ;;
     --no-release-check) DO_RELEASE_CHECK=0; shift ;;
@@ -86,15 +88,6 @@ esac
 
 ROOT="$(git rev-parse --show-toplevel 2>/dev/null)" || die "当前目录不在 git 仓库内"
 cd "$ROOT"
-
-# --version-file 必须是仓内相对路径（绝对路径与 ../ 一律拒绝，避免回查到仓库外）。
-if [ -n "$VERSION_FILE" ]; then
-  case "$VERSION_FILE" in
-    /*) die "--version-file 必须是仓内相对路径（当前：${VERSION_FILE}）" ;;
-    ..|../*|*/../*|*/..) die "--version-file 不能跳出仓库（当前：${VERSION_FILE}）" ;;
-    ./*) VERSION_FILE="${VERSION_FILE#./}" ;;
-  esac
-fi
 
 # ---------- 远端与稳定分支 ----------
 if [ -z "$REMOTE" ]; then

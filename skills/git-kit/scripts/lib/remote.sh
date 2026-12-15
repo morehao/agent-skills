@@ -17,17 +17,29 @@
 
 # 把任意远端 URL 归一化成 `host[:port]/path`（无 scheme、无 user@、无 .git 后缀、无首斜杠）。
 _git_remote_norm() {
-  local url="${1:-}"
+  local url="${1:-}" authority
   url="${url%.git}"
+  # 盘符和 file:// 先按本地路径处理。目录名中的 @ 不能被当成远端用户名的分隔符。
   case "$url" in
+    file://*) url="${url#file://}"; url="/${url#/}" ;;
+    [A-Za-z]:/*|[A-Za-z]:\\*) url="/${url//\\//}" ;;
+    /*) ;;
     *://*)
       url="${url#*://}"
-      case "$url" in *@*) url="${url#*@}" ;; esac
+      authority="${url%%/*}"
+      case "$authority" in *@*) url="${url#*@}" ;; esac
       ;;
-    *@*) url="${url#*@}" ;;
+    *)
+      # scp-like 只在 host 前剥离 user@，保留 git@h:/srv 和路径中的 @。
+      case "${url%%[/:]*}" in *@*) url="${url#*@}" ;; esac
+      ;;
   esac
-  # scp-like `host:path` 与带端口的 `host:8443/path` 都含冒号
   case "$url" in
+    /*)
+      _GIT_REMOTE_HOST=""
+      _GIT_REMOTE_PATH="${url#/}"
+      case "$_GIT_REMOTE_PATH" in [A-Za-z]:/*) _GIT_REMOTE_PATH="${_GIT_REMOTE_PATH#??}" ;; esac
+      ;;
     *:*)
       local head="${url%%:*}" rest="${url#*:}"
       case "$rest" in
