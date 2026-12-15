@@ -381,7 +381,8 @@ run_pre "$REAL_PATH" --tag v1.0.0 --platform github
 assert_kv "$OUT" "EFFECT_RELEASE=workflow" "EFFECT_RELEASE=workflow"
 assert_kv "$OUT" "CI_SYSTEM=github" "CI_SYSTEM=github"
 
-# 21. 零 node 依赖
+# 21. 零 node 依赖：放一个「一被调用就失败」的 node 桩，等价于 PATH 里没有 node。
+#     （别用 ln -sf 复制原生可执行文件拼最小 PATH：Git Bash 下复制 exe 会丢 DLL 搜索路径 → exit 127。）
 new_repo
 printf 'version: 1.2.3\n' | w RELEASE_NOTES.txt
 commit_all
@@ -389,11 +390,13 @@ tag v1.2.2
 wire_remote
 NO_NODE_BIN="$TMP/no-node-bin"
 mkdir -p "$NO_NODE_BIN"
-for c in git awk sed grep tr head cut mktemp rm cat date sort dirname env bash sh uname id; do
-  p="$(command -v "$c" 2>/dev/null || true)"
-  [ -n "$p" ] && ln -sf "$p" "$NO_NODE_BIN/$c"
-done
-run_pre "$NO_NODE_BIN" --version 1.2.3 --version-file RELEASE_NOTES.txt
+cat > "$NO_NODE_BIN/node" <<'STUB'
+#!/usr/bin/env bash
+echo "git-kit scripts must not call node" >&2
+exit 127
+STUB
+chmod +x "$NO_NODE_BIN/node"
+run_pre "$NO_NODE_BIN:$REAL_PATH" --version 1.2.3 --version-file RELEASE_NOTES.txt
 assert_rc 0 "无 node 也能跑"
 assert_kv "$OUT" "STATE=READY" "无 node 时 STATE=READY"
 assert_kv "$OUT" "VERSION=1.2.3" "无 node 时仍读到声明版本"
