@@ -135,6 +135,7 @@ scripts/dev/mole-oracle.sh --ours plan.tsv --out report.md   # 用已有清单
 ```bash
 bash skills/git-kit/scripts/tests/release-preflight-test.sh   # 版本对齐 / tag 形状 / 只读预检
 bash skills/git-kit/scripts/tests/release-verify-test.sh      # 流水 / Release / 产物回执（需要 jq）
+bash skills/git-kit/scripts/tests/remote-test.sh              # 远端 URL 解析（纯文本，无需 git/网络）
 ```
 
 Windows 侧要求 Git Bash（`bash` 在 PATH）；夹具自己从 `command -v` 拼最小 PATH，不依赖 `/usr/bin`。

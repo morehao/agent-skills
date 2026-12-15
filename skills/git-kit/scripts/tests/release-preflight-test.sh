@@ -447,6 +447,24 @@ run_pre "$REAL_PATH" --version 1.2.3 --version-file internal/version.go --requir
 assert_rc 2 "严格模式下注入型阻断"
 assert_kv "$OUT" "BLOCKERS=version-not-in-declared-file" "严格模式 BLOCKERS"
 
+# 26. 仓内路径参数：Windows 反斜杠先归一（再回查）；盘符绝对路径与 .. 穿越一律拒绝
+new_repo
+printf '1.2.3\n' | w src/VERSION
+printf '## [v1.2.3] - 2026-10-22\n' | w docs/history.md
+commit_all
+tag v1.2.2
+wire_remote
+run_pre "$REAL_PATH" --version 1.2.3 --version-file 'src\VERSION' --changelog 'docs\history.md'
+assert_rc 0 "反斜杠路径归一后可回查"
+assert_kv "$OUT" "VERSION_IN_FILE=yes" "反斜杠 --version-file 回查通过"
+assert_kv "$OUT" "CHANGELOG=docs/history.md" "反斜杠 --changelog 归一为 /"
+run_pre "$REAL_PATH" --version 1.2.3 --version-file 'C:/x/VERSION'
+assert_rc 1 "盘符绝对路径被拒"
+assert_contains "$OUT" "必须是仓内相对路径" "盘符拒绝原因"
+run_pre "$REAL_PATH" --version 1.2.3 --version-file '..\..\x'
+assert_rc 1 "反斜杠 .. 穿越被拒"
+assert_contains "$OUT" "不能跳出仓库" "穿越拒绝原因"
+
 # ---------- 汇总 ----------
 echo
 if [ "$FAIL" -eq 0 ]; then

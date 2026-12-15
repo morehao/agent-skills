@@ -44,6 +44,7 @@ jobs:
         run: |
           bash skills/git-kit/scripts/tests/release-preflight-test.sh
           bash skills/git-kit/scripts/tests/release-verify-test.sh
+          bash skills/git-kit/scripts/tests/remote-test.sh
 
       - name: 脚本语法（安装脚本 + 技能脚本）
         run: |
@@ -111,3 +112,4 @@ jobs:
         run: |
           bash skills/git-kit/scripts/tests/release-preflight-test.sh
           bash skills/git-kit/scripts/tests/release-verify-test.sh
+          bash skills/git-kit/scripts/tests/remote-test.sh

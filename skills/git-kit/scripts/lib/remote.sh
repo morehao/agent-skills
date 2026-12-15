@@ -17,17 +17,30 @@
 
 # 把任意远端 URL 归一化成 `host[:port]/path`（无 scheme、无 user@、无 .git 后缀、无首斜杠）。
 _git_remote_norm() {
-  local url="${1:-}"
+  local url="${1:-}" had_at=0
   url="${url%.git}"
   case "$url" in
     *://*)
       url="${url#*://}"
-      case "$url" in *@*) url="${url#*@}" ;; esac
+      case "$url" in *@*) url="${url#*@}"; had_at=1 ;; esac
       ;;
-    *@*) url="${url#*@}" ;;
+    *@*) url="${url#*@}"; had_at=1 ;;
   esac
+  # Windows 盘符路径：file:///C:/x 剥过 scheme 后是 /C:/x，先去掉这个多余的 /
+  case "$url" in /[A-Za-z]:/*) url="${url#/}" ;; esac
   # scp-like `host:path` 与带端口的 `host:8443/path` 都含冒号
   case "$url" in
+    [A-Za-z]:/*)
+      if [ "$had_at" -eq 1 ]; then
+        # scp-like 的单字母主机（git@h:/srv/repo.git）不是盘符，按远端解析
+        _GIT_REMOTE_HOST="${url%%:*}"
+        _GIT_REMOTE_PATH="${url#*:}"
+      else
+        # Windows 盘符本地路径：C:/repos/x.git 与 POSIX 本地路径同义 → host 为空
+        _GIT_REMOTE_HOST=""
+        _GIT_REMOTE_PATH="${url#??}"
+      fi
+      ;;
     *:*)
       local head="${url%%:*}" rest="${url#*:}"
       case "$rest" in
