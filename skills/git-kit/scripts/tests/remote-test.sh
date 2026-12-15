@@ -71,6 +71,12 @@ check "file:///srv/git/repo.git" "" srv/git/repo unknown
 # Windows 盘符本地路径 → host 为空（与 POSIX 本地路径同义）
 check "C:/repos/demo.git" "" repos/demo unknown
 check "file:///C:/repos/demo.git" "" repos/demo unknown
+check "C:/Users/team@github.com/org/demo.git" "" Users/team@github.com/org/demo unknown
+check "file:///C:/Users/team@github.com/org/demo.git" "" Users/team@github.com/org/demo unknown
+check 'C:\Users\team@company.com\demo.git' "" Users/team@company.com/demo unknown
+check "/srv/team@github.com/demo.git" "" srv/team@github.com/demo unknown
+check "https://github.com/owner/repo@dev.git" github.com owner/repo@dev github
+check "github.com:owner/repo@dev.git" github.com owner/repo@dev github
 # 已知行为变化：不带 user@ 的单字母主机按盘符（本地路径）处理
 check "h:/srv/repo.git" "" srv/repo unknown
 

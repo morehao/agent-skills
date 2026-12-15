@@ -222,7 +222,12 @@ fi
 cat "$TAG_MSG"         # 作为计划卡正文展示；决策走下面的选项
 ```
 
-收尾（回执出完）只删自己这一份：`rm -rf "$TMPX"`。父目录 `git-kit-tmp/` 可能还有别的并发单在用，**不清理**；超 3 天的旧目录可以手工清（`find "$(git rev-parse --show-toplevel)/.git/git-kit-tmp" -maxdepth 1 -mtime +3 -exec rm -rf {} +`）。
+回执出完后用 `rm -rf "$TMPX"` 只删本次目录。保留父目录 `git-kit-tmp/`，其他发布任务可能还在使用它。手工清理时先列出超过 3 天的 `run.*` 子目录，确认没有在用的任务后再逐个删除。
+
+```bash
+TOP="$(git rev-parse --show-toplevel)" || exit 1
+find "$TOP/.git/git-kit-tmp" -mindepth 1 -maxdepth 1 -type d -name 'run.*' -mtime +3 -print
+```
 
 首个版本去掉 `--from`。**`--link-to` 不可省**：`--to` 是 `origin/main` 这类远端跟踪名，直接塞进 compare 链接会得到 404；`--link-to` 指向即将打的 tag，推送后链接即有效。compare 链接按平台生成（GitHub/Gitea `/compare/`、GitLab `/-/compare/`；平台未知则不生成链接）。
 

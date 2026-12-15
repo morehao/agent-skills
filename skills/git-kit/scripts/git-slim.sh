@@ -80,19 +80,23 @@ BR="$(git branch --show-current)"
 # 6. 本地分支对齐远端（不损坏已 stash 改动）
 run "6. 合并远端分支" T6 sh -c "git merge --ff-only 'origin/$BR' || git reset --soft 'origin/$BR'"
 
-# 6a. 清理远端跟踪引用：仅保留 origin/<当前分支> 与 origin/HEAD，
-#     删除其余 refs/remotes/origin/*（含 packed-refs 中条目），避免它们勾住完整历史。
-run "6a. 清理远端跟踪引用" T6a bash -c '
-  git for-each-ref "refs/remotes/origin/*" --format="%(refname)" \
-    | grep -vE "refs/remotes/origin/('"$BR"'|HEAD)$" \
-    | while read -r r; do git update-ref -d "$r"; done
-  # 同步删除 packed-refs 中可能残留的条目
-  if [ -f .git/packed-refs ]; then
-    grep -v " refs/remotes/origin/" .git/packed-refs > .git/packed-refs.tmp \
-      && mv .git/packed-refs.tmp .git/packed-refs
-  fi
-  echo "  剩余远端引用: $(git for-each-ref "refs/remotes/origin/*" --format="%(refname)" | wc -l | tr -d " ")"
-'
+# 6a. 让 Git 统一处理松散引用与 packed-refs，避免手工重写时连当前分支一起删掉。
+prune_origin_refs() (
+  set -o pipefail
+  local ref default_ref
+  default_ref="$(git symbolic-ref -q refs/remotes/origin/HEAD || true)"
+  # 用完整引用名做字面匹配，保留当前分支和默认分支，防止 origin/HEAD 悬空。
+  git for-each-ref --format='%(refname)' refs/remotes/origin/ |
+    while IFS= read -r ref; do
+      case "$ref" in
+        refs/remotes/origin/HEAD|"refs/remotes/origin/$BR"|"$default_ref") continue ;;
+      esac
+      printf 'delete %s\n' "$ref"
+    done | git update-ref --no-deref --stdin || return 1
+  git rev-parse --verify --quiet "refs/remotes/origin/$BR" >/dev/null || return 1
+  echo "  剩余远端引用: $(git for-each-ref --format='%(refname)' refs/remotes/origin/ | wc -l | tr -d ' ')"
+)
+run "6a. 清理远端跟踪引用" T6a prune_origin_refs
 
 # 6b. 清理 N 天前创建的 tag（面向只分析仓库，删除是安全的；需要时 git fetch --tags 恢复）
 run "6b. 清理旧 tag" T6b bash -c '

@@ -468,6 +468,43 @@ run_pre "$REAL_PATH" --version 1.2.3 --version-file '..\..\x'
 assert_rc 1 "反斜杠 .. 穿越被拒"
 assert_contains "$OUT" "不能跳出仓库" "穿越拒绝原因"
 
+# 27. 显式给了路径就必须校验，不能在剥去 ./ 后回退到「未声明」。
+run_pre "$REAL_PATH" --version 1.2.3 --version-file '.\' --require-version-match
+assert_rc 1 "严格模式拒绝仅含当前目录的版本文件"
+assert_contains "$OUT" "必须指定文件路径" "空版本路径拒绝原因"
+run_pre "$REAL_PATH" --version 1.2.3 --changelog '././'
+assert_rc 1 "空 CHANGELOG 不回退到自动探测"
+run_pre "$REAL_PATH" --version 1.2.3 --changelog '.\C:\history.md'
+assert_contains "$OUT" "必须是仓内相对路径" "剥离前缀后仍拒绝盘符"
+run_pre "$REAL_PATH" --version 1.2.3 --version-file ''
+assert_rc 1 "显式空参数不能绕过校验"
+
+# 28. 回查与写入共用仓内校验。用独立版本号，避免已有 CHANGELOG 小节干扰。
+run_write() {
+  OUT="$(cd "$REPO" && bash "$TESTS_DIR/../changelog.sh" --to HEAD --version v1.2.4 --write "$1" 2>&1)"
+  RC=$?
+}
+run_write '../outside.md'
+assert_rc 1 "CHANGELOG 拒绝写到仓外"
+run_write './C:/history.md'
+assert_rc 1 "CHANGELOG 拒绝隐藏盘符"
+run_write 'docs\history.md'
+assert_rc 0 "CHANGELOG 写入成功"
+case "$OSTYPE" in
+  msys*|cygwin*|win32*)
+    assert_contains "$(cat "$REPO/docs/history.md")" '## [v1.2.4]' "Windows 写入子目录"
+    run_write '..\outside.md'
+    assert_rc 1 "Windows 拒绝反斜杠穿越"
+    ;;
+  *)
+    assert_contains "$(cat "$REPO/docs\history.md")" '## [v1.2.4]' "POSIX 保留文件名中的反斜杠"
+    assert_not_contains "$(cat "$REPO/docs/history.md")" '## [v1.2.4]' "POSIX 不改写同名子目录文件"
+    ln -s "$TMP" "$REPO/link"
+    run_write 'link/outside.md'
+    assert_rc 1 "拒绝通过符号链接写到仓外"
+    ;;
+esac
+
 # ---------- 汇总 ----------
 echo
 if [ "$FAIL" -eq 0 ]; then
