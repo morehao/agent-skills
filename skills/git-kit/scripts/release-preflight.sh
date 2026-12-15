@@ -49,20 +49,11 @@ EOF
 
 die() { echo "错误：$*" >&2; exit 1; }
 
-# Windows 习惯写反斜杠；git 的 <rev>:<path> 只认 /，先归一
-to_slash() { printf '%s' "${1:-}" | tr '\\' '/'; }
-
-# 仓内相对路径守卫：绝对路径 / 盘符 / .. 穿越一律拒绝，避免回查到仓库外
-require_repo_relative() {
-  case "$1" in
-    /*|[A-Za-z]:*)         die "$2 必须是仓内相对路径（当前：$1）" ;;
-    ..|../*|*/../*|*/..)  die "$2 不能跳出仓库（当前：$1）" ;;
-  esac
-}
-
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib/remote.sh
 . "${SCRIPT_DIR}/lib/remote.sh"
+# shellcheck source=lib/repo-path.sh
+. "${SCRIPT_DIR}/lib/repo-path.sh"
 
 REMOTE=""
 EXPLICIT_VERSION=""
@@ -78,10 +69,10 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --remote) REMOTE="${2:-}"; shift 2 ;;
     --version) EXPLICIT_VERSION="${2:-}"; shift 2 ;;
-    --version-file) VERSION_FILE="${2:-}"; shift 2 ;;
+    --version-file) VERSION_FILE="$(git_kit_repo_file "$1" "${2:-}")"; shift 2 ;;
     --tag) EXPLICIT_TAG="${2:-}"; shift 2 ;;
     --require-version-match) REQUIRE_MATCH=1; shift ;;
-    --changelog) CHANGELOG_OVERRIDE="${2:-}"; shift 2 ;;
+    --changelog) CHANGELOG_OVERRIDE="$(git_kit_repo_file "$1" "${2:-}")"; shift 2 ;;
     --platform) PLATFORM_OVERRIDE="${2:-}"; shift 2 ;;
     --no-fetch) DO_FETCH=0; shift ;;
     --no-release-check) DO_RELEASE_CHECK=0; shift ;;
@@ -97,18 +88,6 @@ esac
 
 ROOT="$(git rev-parse --show-toplevel 2>/dev/null)" || die "当前目录不在 git 仓库内"
 cd "$ROOT"
-
-# 仓内路径参数：先归一（Windows 反斜杠 → /），再守卫；绝对路径 / 盘符 / ../ 一律拒绝。
-VERSION_FILE="$(to_slash "$VERSION_FILE")"
-CHANGELOG_OVERRIDE="$(to_slash "$CHANGELOG_OVERRIDE")"
-if [ -n "$VERSION_FILE" ]; then
-  require_repo_relative "$VERSION_FILE" "--version-file"
-  case "$VERSION_FILE" in ./*) VERSION_FILE="${VERSION_FILE#./}" ;; esac
-fi
-if [ -n "$CHANGELOG_OVERRIDE" ]; then
-  require_repo_relative "$CHANGELOG_OVERRIDE" "--changelog"
-  case "$CHANGELOG_OVERRIDE" in ./*) CHANGELOG_OVERRIDE="${CHANGELOG_OVERRIDE#./}" ;; esac
-fi
 
 # ---------- 远端与稳定分支 ----------
 if [ -z "$REMOTE" ]; then

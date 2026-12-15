@@ -555,7 +555,9 @@ git tag -a --cleanup=verbatim "${TARGET_TAG}" -F "$TAG_MSG" "${BASE_REF}"
 - 不要用 WSL 的 bash 跑本仓脚本：`$ROOT` 与 `/tmp` 不在同一个文件系统视图。
 - 仓库根的 `.gitattributes` 声明了 `*.sh text eol=lf`，clone 后脚本就是 LF，不需要 `dos2unix`。
   已经 clone 过的旧检出若还是 CRLF，用 `git ls-files --eol '*.sh' | awk '$2 != "w/lf"'` 确认；要原地修就先确认工作区干净（`git status --porcelain`），再 `git rm --cached -r . && git reset --hard`；不想动工作区就另开目录重新 clone。
-- 已知限制：`release-verify.sh` 的 `run_with_timeout` 在 Windows 上对原生 `gh.exe` 的 TERM/KILL 语义与 POSIX 不同，`gh run watch` 超时后可能留下子进程（轮询兜底仍给出准确结论）；`--version-file` / `--changelog` 不接受带字面反斜杠的 POSIX 文件名（反斜杠会先归一成 `/`）。
+- `--version-file` 和 `--changelog` 按 Git 仓内路径回查，反斜杠统一转换为 `/`。`changelog.sh --write` 只在 Windows 转换反斜杠，保留 POSIX 文件名中的字面反斜杠。三者都要求仓内相对文件路径。原来用绝对路径写入的调用请改为相对仓库根目录的路径，写到仓外时用标准输出重定向。
+- 本地远端优先识别盘符或 `file://`，目录名中的 `@` 保留。`h:/srv/repo.git` 按盘符处理，单字母 SSH 主机请写成 `git@h:/srv/repo.git`。
+- 已知限制：`release-verify.sh` 的 `run_with_timeout` 在 Windows 上对原生 `gh.exe` 的 TERM/KILL 语义与 POSIX 不同，`gh run watch` 超时后可能留下子进程（轮询兜底仍给出准确结论）。
 
 ## 参考
 

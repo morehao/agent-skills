@@ -199,9 +199,10 @@ JQ_FILTER='.[] | [
 echo "开始拉取 star 仓库列表..."
 
 if [[ "$USE_GH" -eq 1 ]]; then
+  # API 端点不要加前导 /，否则 Git Bash 会把它转换成 gh.exe 收到的本地磁盘路径。
   gh api --paginate \
     -H "Accept: application/vnd.github+json" \
-    "/user/starred" \
+    "user/starred" \
     --jq "$JQ_FILTER" | tr -d '\r' > "$TMPDIR/all.tsv"
 else
   : > "$TMPDIR/all.tsv"

@@ -113,3 +113,4 @@ jobs:
           bash skills/git-kit/scripts/tests/release-preflight-test.sh
           bash skills/git-kit/scripts/tests/release-verify-test.sh
           bash skills/git-kit/scripts/tests/remote-test.sh
+          bash skills/git-kit/scripts/tests/git-star-test.sh
