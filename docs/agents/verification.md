@@ -137,6 +137,7 @@ bash skills/git-kit/scripts/tests/release-preflight-test.sh   # 版本对齐 / t
 bash skills/git-kit/scripts/tests/release-verify-test.sh      # 流水 / Release / 产物回执（需要 jq）
 bash skills/git-kit/scripts/tests/remote-test.sh              # 远端 URL 解析（纯文本，无需 git/网络）
 bash skills/git-kit/scripts/tests/git-star-test.sh            # gh API 端点与 CRLF 表格输出
+bash skills/git-kit/scripts/tests/git-slim-test.sh            # 一次性克隆的远端跟踪引用保留与清理
 ```
 
 Windows 侧要求 Git Bash（`bash` 在 PATH）；夹具自己从 `command -v` 拼最小 PATH，不依赖 `/usr/bin`。
