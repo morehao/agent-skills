@@ -70,3 +70,9 @@ Git 常见操作的统一入口。先按「意图路由」理解用户要做什�
 - `checkout-tag`：`read references/checkout-tag.md`（探测最新 tag → 冲突预检不丢改动 → 切到 detached HEAD；只切不改，要开发才建分支）。
 - `slim`：`read references/slim.md`，按其中指引运行 `scripts/git-slim.sh`（脚本为单一真源，与 `/git/slim` 命令共用）。
 - `star-classify`：`read references/star-classify.md`，按其中指引运行 `scripts/git-star.sh`。
+
+## 运行前提（跨平台）
+
+脚本是 bash 写的：macOS / Linux 原生可跑；Windows 需要 **Git Bash**（随 Git for Windows 安装），用 `bash scripts/...` 调用。
+不要用 PowerShell / cmd 直接跑，也不要用 WSL 的 bash 跑本仓脚本（`$ROOT` 与 `/tmp` 不在同一文件系统视图）。
+`.gitattributes` 已声明 `*.sh text eol=lf`，clone 后脚本就是 LF，不需要 `dos2unix`。

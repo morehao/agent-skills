@@ -128,6 +128,17 @@ scripts/dev/mole-oracle.sh --ours plan.tsv --out report.md   # 用已有清单
 
 工具只读、不调用 `mo`、不进技能包；为什么只当研发期 oracle 而不是运行时依赖，见[决策记录](decisions.md)。
 
+## git-kit 夹具回归
+
+纯 bash，临时仓 + PATH 桩，不联网、不需要 node；`release-verify-test.sh` 需要 jq。CI 的 `contract` job 与 `git-kit-windows` job（windows-latest / Git Bash）都会跑。
+
+```bash
+bash skills/git-kit/scripts/tests/release-preflight-test.sh   # 版本对齐 / tag 形状 / 只读预检
+bash skills/git-kit/scripts/tests/release-verify-test.sh      # 流水 / Release / 产物回执（需要 jq）
+```
+
+Windows 侧要求 Git Bash（`bash` 在 PATH）；夹具自己从 `command -v` 拼最小 PATH，不依赖 `/usr/bin`。
+
 ## 环境类检查（本地，不进 CI）
 
 本源内容与各 agent 软链都依赖本机 `$HOME`，CI 跑不了。改动接入相关代码后本地自查：
