@@ -40,6 +40,11 @@ jobs:
       - name: resume-griller 题源核验回归
         run: node skills/resume-griller/scripts/tests/verify-sources-test.mjs
 
+      - name: git-kit 夹具回归
+        run: |
+          bash skills/git-kit/scripts/tests/release-preflight-test.sh
+          bash skills/git-kit/scripts/tests/release-verify-test.sh
+
       - name: 脚本语法（安装脚本 + 技能脚本）
         run: |
           files=$(find scripts skills -name '*.sh' -type f | sort)
@@ -73,3 +78,36 @@ jobs:
 
       - name: 跨仓比对「命令 → skill 分支」
         run: node scripts/check-opencode-commands.mjs --dsh .ci/dsh-commands
+
+  git-kit-windows:
+    name: git-kit 夹具（Windows / Git Bash）
+    runs-on: windows-latest
+    timeout-minutes: 5
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 脚本检出必须是 LF（gitattributes 生效）
+        run: |
+          eol="$(git ls-files --eol '*.sh')" || { echo "::error::git ls-files 执行失败"; exit 1; }
+          # 第二列是工作树换行，正常只有 w/lf；w/crlf 与 w/mixed 都不接受。
+          # 不用 grep：GNU grep 的 0/1/2（命中/无匹配/出错）在 || true 下会被一起吞掉。
+          bad="$(printf '%s\n' "$eol" | awk '$2 != "w/lf" { print }')"
+          if [ -n "$bad" ]; then
+            echo "::error::以下脚本的工作树换行不是 LF（crlf / mixed / 缺失）"
+            printf '%s\n' "$bad"
+            exit 1
+          fi
+
+      - name: 安装 jq
+        shell: pwsh
+        run: |
+          choco install jq -y --no-progress
+          jq --version
+
+      - name: git-kit 夹具
+        run: |
+          bash skills/git-kit/scripts/tests/release-preflight-test.sh
+          bash skills/git-kit/scripts/tests/release-verify-test.sh

@@ -17,6 +17,7 @@ set -u
 TESTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PRE="${TESTS_DIR}/../release-preflight.sh"
 [ -f "$PRE" ] || { echo "找不到 ${PRE}" >&2; exit 1; }
+. "$TESTS_DIR/lib/test-env.sh"
 
 PASS=0
 FAIL=0
@@ -92,8 +93,9 @@ run_pre() {
   RC=$?
 }
 
-REAL_PATH="/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin"
-command -v git >/dev/null 2>&1 || { echo "找不到 git，无法跑夹具" >&2; exit 1; }
+REAL_PATH="$(git_kit_tool_path)"
+[ -n "$REAL_PATH" ] && PATH="$REAL_PATH" command -v git >/dev/null 2>&1 \
+  || { echo "PATH 里找不到 git，无法跑夹具" >&2; exit 1; }
 
 echo "== release-preflight.sh 夹具回归 =="
 

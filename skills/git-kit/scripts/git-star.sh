@@ -202,7 +202,7 @@ if [[ "$USE_GH" -eq 1 ]]; then
   gh api --paginate \
     -H "Accept: application/vnd.github+json" \
     "/user/starred" \
-    --jq "$JQ_FILTER" > "$TMPDIR/all.tsv"
+    --jq "$JQ_FILTER" | tr -d '\r' > "$TMPDIR/all.tsv"
 else
   : > "$TMPDIR/all.tsv"
   page=1
@@ -234,7 +234,7 @@ else
       break
     fi
 
-    jq -r "$JQ_FILTER" "$TMPDIR/page.json" >> "$TMPDIR/all.tsv"
+    jq -r "$JQ_FILTER" "$TMPDIR/page.json" | tr -d '\r' >> "$TMPDIR/all.tsv"
     echo "已拉取第 ${page} 页"
 
     if [[ "$count" -lt "$per_page" ]]; then
