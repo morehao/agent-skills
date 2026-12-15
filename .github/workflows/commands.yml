@@ -40,12 +40,6 @@ jobs:
       - name: resume-griller 题源核验回归
         run: node skills/resume-griller/scripts/tests/verify-sources-test.mjs
 
-      - name: git-kit 夹具回归
-        run: |
-          bash skills/git-kit/scripts/tests/release-preflight-test.sh
-          bash skills/git-kit/scripts/tests/release-verify-test.sh
-          bash skills/git-kit/scripts/tests/remote-test.sh
-
       - name: 脚本语法（安装脚本 + 技能脚本）
         run: |
           files=$(find scripts skills -name '*.sh' -type f | sort)
@@ -80,9 +74,13 @@ jobs:
       - name: 跨仓比对「命令 → skill 分支」
         run: node scripts/check-opencode-commands.mjs --dsh .ci/dsh-commands
 
-  git-kit-windows:
-    name: git-kit 夹具（Windows / Git Bash）
-    runs-on: windows-latest
+  git-kit:
+    name: git-kit 夹具（${{ matrix.os }}）
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 5
     defaults:
       run:
@@ -102,7 +100,9 @@ jobs:
             exit 1
           fi
 
+      # ubuntu-latest 自带 jq；Windows 上用 choco 装（装完立刻验证）
       - name: 安装 jq
+        if: runner.os == 'Windows'
         shell: pwsh
         run: |
           choco install jq -y --no-progress
