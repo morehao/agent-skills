@@ -62,7 +62,11 @@ proj_signature_cache_dirs() {
 proj_age_days() {
     local d="${1:-}" now="${2:-0}" m age
     [[ -n "$d" && -d "$d" ]] || return 0
-    m=$(run_timeout "$DC_TIMEOUT_QUICK" stat -f '%m' "$d" 2>/dev/null) || return 0
+    # BSD stat 用 -f %m，GNU stat 用 -c %Y；纯 bash 测试在 Linux 上也要能跑
+    m=$(run_timeout "$DC_TIMEOUT_QUICK" stat -f '%m' "$d" 2>/dev/null) || m=""
+    case "${m:-}" in
+        ''|*[!0-9]*) m=$(run_timeout "$DC_TIMEOUT_QUICK" stat -c '%Y' "$d" 2>/dev/null) || m="" ;;
+    esac
     case "${m:-}" in ''|*[!0-9]*) return 0 ;; esac
     age=$(( (now - m) / 86400 ))
     [[ "$age" -lt 0 ]] && age=0
