@@ -24,8 +24,37 @@ PROJ_NAMES=(-name node_modules -o -name .next -o -name .turbo -o -name .parcel-c
             -o -name .venv -o -name venv -o -name __pycache__ -o -name target
             -o -name dist -o -name build -o -name Pods)
 # 项目内编译缓存目录名
-PROJCACHE_NAMES=(-name .gocache -o -name .tmp-gocache -o -name .pnpm-store
-                 -o -name .corepack -o -path '*/.dsh/gocache')
+PROJCACHE_NAMES=(-name .gocache -o -name .tmp-gocache -o -name '.tmp-gocache-*'
+                 -o -name .pnpm-store -o -name .corepack -o -path '*/.dsh/gocache'
+                 -o -path '*/.tmp/gocache' -o -path '*/.tmp/gomodcache'
+                 -o -name .tmp-gomodcache)
+
+# proj_signature_cache_dirs <root> <maxdepth>：按内容签名找出编译缓存目录（不看名字）。
+# 只打印目录；年龄 / 大小 / 活跃度判定仍由调用方统一做。
+proj_signature_cache_dirs() {
+    local root="${1:-}" maxd="${2:-7}" d
+    [[ -n "$root" && -d "$root" ]] || return 0
+    # GOCACHE：随便挑一个 00 分片，再拿它的父目录过指纹（省得遍历整棵缓存）
+    while IFS= read -r d; do
+        d=${d%/00}
+        [[ -d "$d" ]] || continue
+        if dc_is_go_build_cache "$d"; then
+            printf '%s\n' "$d"
+        fi
+    done < <(run_timeout "$DC_TIMEOUT_FIND" find "$root" -maxdepth "$maxd" \
+        \( -type d \( -name node_modules -o -name .venv -o -name .git \) -prune \) -o \
+        \( -type d -name 00 -print \) 2>/dev/null)
+    # GOMODCACHE：cache/download 下的 *.ziphash 是结构指纹
+    while IFS= read -r d; do
+        d=${d%/cache/download}
+        [[ -d "$d" ]] || continue
+        if dc_is_go_mod_cache "$d"; then
+            printf '%s\n' "$d"
+        fi
+    done < <(run_timeout "$DC_TIMEOUT_FIND" find "$root" -maxdepth "$maxd" \
+        \( -type d \( -name node_modules -o -name .venv -o -name .git \) -prune \) -o \
+        \( -type d -path '*/cache/download' -print \) 2>/dev/null)
+}
 
 # ---------------- 共用小工具 ----------------
 # proj_age_days <dir> <now_epoch>：目录自身 mtime 距今多少天；读不到输出空
@@ -33,7 +62,11 @@ PROJCACHE_NAMES=(-name .gocache -o -name .tmp-gocache -o -name .pnpm-store
 proj_age_days() {
     local d="${1:-}" now="${2:-0}" m age
     [[ -n "$d" && -d "$d" ]] || return 0
-    m=$(run_timeout "$DC_TIMEOUT_QUICK" stat -f '%m' "$d" 2>/dev/null) || return 0
+    # BSD stat 用 -f %m，GNU stat 用 -c %Y；纯 bash 测试在 Linux 上也要能跑
+    m=$(run_timeout "$DC_TIMEOUT_QUICK" stat -f '%m' "$d" 2>/dev/null) || m=""
+    case "${m:-}" in
+        ''|*[!0-9]*) m=$(run_timeout "$DC_TIMEOUT_QUICK" stat -c '%Y' "$d" 2>/dev/null) || m="" ;;
+    esac
     case "${m:-}" in ''|*[!0-9]*) return 0 ;; esac
     age=$(( (now - m) / 86400 ))
     [[ "$age" -lt 0 ]] && age=0
@@ -103,14 +136,14 @@ clean_projects() {
 }
 
 target_projects() {
-    local now roots root found d sz age why
+    local now roots root found d sz age why all=""
     dc_section projects
     PROJ_TOTAL_KB=0; PROJ_DEL_KB=0; PROJ_DEL_LIST=""; PROJ_TOP=""
     PROJ_N=0; PROJ_DEL_N=0; PROJ_SKIP_TREE=0; PROJ_SKIP_GIT=0
     now=$(date +%s)
-    say "  扫描根: ${PROJECT_ROOTS}（--projects-roots 可改）"
+    say "  扫描根: ${PROJECT_ROOTS}（--projects-roots 可改；自动加入其下发现的 linked worktree 根）"
     say "  只处理 ${PROJECTS_AGE_DAYS} 天前未改动、且树内没有近期改动的构建产物目录"
-    roots=$(project_roots_list)
+    roots=$(dc_project_scan_roots_list)
     if [[ -z "$roots" ]]; then
         say "  ⚠️ 扫描根都不存在，跳过"
         STEP_TOTAL_KB=0; STEP_DEL_KB=0
@@ -124,46 +157,47 @@ target_projects() {
         [[ -d "$root" ]] || continue
         found=$(run_timeout "$DC_TIMEOUT_FIND" find "$root" -maxdepth 6 -type d \
             \( "${PROJ_NAMES[@]}" \) -prune -print 2>/dev/null) || true
-        while IFS= read -r d; do
-            [[ -n "$d" ]] || continue
-            [[ -d "$d" ]] || continue
-            sz=$(du_kb "$d")
-            [[ "$sz" -ge "$PROJ_MIN_KB" ]] || continue
-            PROJ_N=$((PROJ_N + 1))
-            PROJ_TOTAL_KB=$((PROJ_TOTAL_KB + sz))
-            age=$(proj_age_days "$d" "$now")
-            if [[ -z "$age" ]]; then
-                # mtime 读不到就不判新旧：绝不进可删清单
-                proj_top "$sz" "${d#"$HOME"/}" "mtime 读取失败，跳过"
-                continue
-            fi
-            if keep_matches "$d"; then
-                proj_top "$sz" "${d#"$HOME"/}" "保留：--projects-keep"
-                continue
-            fi
-            if [[ "$age" -lt "$PROJECTS_AGE_DAYS" ]]; then
-                proj_top "$sz" "${d#"$HOME"/}" "${age} 天内有改动，跳过"
-                continue
-            fi
-            # ① 树内活跃度：目录 mtime 旧 ≠ 项目没在动
-            if tree_active "$d" "$PROJECTS_AGE_DAYS"; then
-                PROJ_SKIP_TREE=$((PROJ_SKIP_TREE + 1))
-                proj_top "$sz" "${d#"$HOME"/}" "目录 ${age} 天未改动，但树内有 ${PROJECTS_AGE_DAYS} 天内改动，跳过"
-                continue
-            fi
-            # ②③ git 追踪 / 嵌套仓库
-            why=$(proj_git_skip_reason "$d")
-            if [[ -n "$why" ]]; then
-                PROJ_SKIP_GIT=$((PROJ_SKIP_GIT + 1))
-                proj_top "$sz" "${d#"$HOME"/}" "${age} 天未改动，但${why}"
-                continue
-            fi
-            PROJ_DEL_KB=$((PROJ_DEL_KB + sz))
-            PROJ_DEL_N=$((PROJ_DEL_N + 1))
-            PROJ_DEL_LIST="${PROJ_DEL_LIST}${d}"$'\n'
-            proj_top "$sz" "${d#"$HOME"/}" "${age} 天未改动，可删"
-        done < <(printf '%s\n' "$found")
+        [[ -n "$found" ]] && all="${all}${found}"$'\n'
     done < <(printf '%s\n' "$roots")
+    while IFS= read -r d; do
+        [[ -n "$d" ]] || continue
+        [[ -d "$d" ]] || continue
+        sz=$(du_kb "$d")
+        [[ "$sz" -ge "$PROJ_MIN_KB" ]] || continue
+        PROJ_N=$((PROJ_N + 1))
+        PROJ_TOTAL_KB=$((PROJ_TOTAL_KB + sz))
+        age=$(proj_age_days "$d" "$now")
+        if [[ -z "$age" ]]; then
+            # mtime 读不到就不判新旧：绝不进可删清单
+            proj_top "$sz" "${d#"$HOME"/}" "mtime 读取失败，跳过"
+            continue
+        fi
+        if keep_matches "$d"; then
+            proj_top "$sz" "${d#"$HOME"/}" "保留：--projects-keep"
+            continue
+        fi
+        if [[ "$age" -lt "$PROJECTS_AGE_DAYS" ]]; then
+            proj_top "$sz" "${d#"$HOME"/}" "${age} 天内有改动，跳过"
+            continue
+        fi
+        # ① 树内活跃度：目录 mtime 旧 ≠ 项目没在动
+        if tree_active "$d" "$PROJECTS_AGE_DAYS"; then
+            PROJ_SKIP_TREE=$((PROJ_SKIP_TREE + 1))
+            proj_top "$sz" "${d#"$HOME"/}" "目录 ${age} 天未改动，但树内有 ${PROJECTS_AGE_DAYS} 天内改动，跳过"
+            continue
+        fi
+        # ②③ git 追踪 / 嵌套仓库
+        why=$(proj_git_skip_reason "$d")
+        if [[ -n "$why" ]]; then
+            PROJ_SKIP_GIT=$((PROJ_SKIP_GIT + 1))
+            proj_top "$sz" "${d#"$HOME"/}" "${age} 天未改动，但${why}"
+            continue
+        fi
+        PROJ_DEL_KB=$((PROJ_DEL_KB + sz))
+        PROJ_DEL_N=$((PROJ_DEL_N + 1))
+        PROJ_DEL_LIST="${PROJ_DEL_LIST}${d}"$'\n'
+        proj_top "$sz" "${d#"$HOME"/}" "${age} 天未改动，可删"
+    done < <(printf '%s\n' "$all" | awk 'NF && !seen[$0]++')
     say "  命中 ${PROJ_N} 个构建产物目录（≥$((PROJ_MIN_KB / 1024)) MB），合计 $(human "$PROJ_TOTAL_KB")；其中可删（≥${PROJECTS_AGE_DAYS} 天未改动且树内无新动静）$(human "$PROJ_DEL_KB")"
     [[ "$PROJ_N" -gt 0 ]] && { say "  最大子项（按可删量）:"; proj_show_top 12; }
     [[ "$PROJ_SKIP_TREE" -gt 0 ]] && say "  ⏭ ${PROJ_SKIP_TREE} 个目录 mtime 虽旧，但树内有 ${PROJECTS_AGE_DAYS} 天内改动（活跃项目默认跳过）"
@@ -218,13 +252,13 @@ clean_dshtmp() {
 }
 
 target_dshtmp() {
-    local now roots root found d sz age
+    local now roots root found d sz age all=""
     dc_section dshtmp
     DSHTMP_TOTAL_KB=0; DSHTMP_DEL_KB=0; DSHTMP_DEL_LIST=""; PROJ_TOP=""
     DSHTMP_N=0; DSHTMP_DEL_N=0; DSHTMP_SKIP_TREE=0
     now=$(date +%s)
-    say "  扫描根: ${PROJECT_ROOTS}（--projects-roots 可改；只清空内容、保留 .dsh/tmp 目录）"
-    roots=$(project_roots_list)
+    say "  扫描根: ${PROJECT_ROOTS}（--projects-roots 可改；自动加入其下发现的 linked worktree 根；只清空内容、保留 .dsh/tmp 目录）"
+    roots=$(dc_project_scan_roots_list)
     if [[ -z "$roots" ]]; then
         say "  ⚠️ 扫描根都不存在，跳过"
         STEP_TOTAL_KB=0; STEP_DEL_KB=0
@@ -238,38 +272,39 @@ target_dshtmp() {
         [[ -d "$root" ]] || continue
         found=$(run_timeout "$DC_TIMEOUT_FIND" find "$root" -maxdepth 7 -type d \
             -path '*/.dsh/tmp' -prune -print 2>/dev/null) || true
-        while IFS= read -r d; do
-            [[ -n "$d" ]] || continue
-            [[ -d "$d" ]] || continue
-            sz=$(du_kb "$d")
-            [[ "$sz" -ge "$DSHTMP_MIN_KB" ]] || continue
-            DSHTMP_N=$((DSHTMP_N + 1))
-            DSHTMP_TOTAL_KB=$((DSHTMP_TOTAL_KB + sz))
-            age=$(proj_age_days "$d" "$now")
-            if [[ -z "$age" ]]; then
-                proj_top "$sz" "${d#"$HOME"/}" "mtime 读取失败，跳过"
-                continue
-            fi
-            if keep_matches "$d"; then
-                proj_top "$sz" "${d#"$HOME"/}" "保留：--projects-keep"
-                continue
-            fi
-            if [[ "$age" -lt "$DSHTMP_AGE_DAYS" ]]; then
-                proj_top "$sz" "${d#"$HOME"/}" "${age} 天内有改动，跳过"
-                continue
-            fi
-            # ① 树内活跃度（--dshtmp-age-days 为 0 时恒为假，等于不限制）
-            if tree_active "$d" "$DSHTMP_AGE_DAYS"; then
-                DSHTMP_SKIP_TREE=$((DSHTMP_SKIP_TREE + 1))
-                proj_top "$sz" "${d#"$HOME"/}" "目录 ${age} 天未改动，但树内有 ${DSHTMP_AGE_DAYS} 天内改动，跳过"
-                continue
-            fi
-            DSHTMP_DEL_KB=$((DSHTMP_DEL_KB + sz))
-            DSHTMP_DEL_N=$((DSHTMP_DEL_N + 1))
-            DSHTMP_DEL_LIST="${DSHTMP_DEL_LIST}${d}"$'\n'
-            proj_top "$sz" "${d#"$HOME"/}" "${age} 天未改动，可清空"
-        done < <(printf '%s\n' "$found")
+        [[ -n "$found" ]] && all="${all}${found}"$'\n'
     done < <(printf '%s\n' "$roots")
+    while IFS= read -r d; do
+        [[ -n "$d" ]] || continue
+        [[ -d "$d" ]] || continue
+        sz=$(du_kb "$d")
+        [[ "$sz" -ge "$DSHTMP_MIN_KB" ]] || continue
+        DSHTMP_N=$((DSHTMP_N + 1))
+        DSHTMP_TOTAL_KB=$((DSHTMP_TOTAL_KB + sz))
+        age=$(proj_age_days "$d" "$now")
+        if [[ -z "$age" ]]; then
+            proj_top "$sz" "${d#"$HOME"/}" "mtime 读取失败，跳过"
+            continue
+        fi
+        if keep_matches "$d"; then
+            proj_top "$sz" "${d#"$HOME"/}" "保留：--projects-keep"
+            continue
+        fi
+        if [[ "$age" -lt "$DSHTMP_AGE_DAYS" ]]; then
+            proj_top "$sz" "${d#"$HOME"/}" "${age} 天内有改动，跳过"
+            continue
+        fi
+        # ① 树内活跃度（--dshtmp-age-days 为 0 时恒为假，等于不限制）
+        if tree_active "$d" "$DSHTMP_AGE_DAYS"; then
+            DSHTMP_SKIP_TREE=$((DSHTMP_SKIP_TREE + 1))
+            proj_top "$sz" "${d#"$HOME"/}" "目录 ${age} 天未改动，但树内有 ${DSHTMP_AGE_DAYS} 天内改动，跳过"
+            continue
+        fi
+        DSHTMP_DEL_KB=$((DSHTMP_DEL_KB + sz))
+        DSHTMP_DEL_N=$((DSHTMP_DEL_N + 1))
+        DSHTMP_DEL_LIST="${DSHTMP_DEL_LIST}${d}"$'\n'
+        proj_top "$sz" "${d#"$HOME"/}" "${age} 天未改动，可清空"
+    done < <(printf '%s\n' "$all" | awk 'NF && !seen[$0]++')
     say "  命中 ${DSHTMP_N} 个 .dsh/tmp（≥$((DSHTMP_MIN_KB / 1024)) MB），合计 $(human "$DSHTMP_TOTAL_KB")；其中可清空（≥${DSHTMP_AGE_DAYS} 天，0=全部）$(human "$DSHTMP_DEL_KB")"
     [[ "$DSHTMP_N" -gt 0 ]] && { say "  最大子项:"; proj_show_top 12; }
     [[ "$DSHTMP_SKIP_TREE" -gt 0 ]] && say "  ⏭ ${DSHTMP_SKIP_TREE} 个目录树内有 ${DSHTMP_AGE_DAYS} 天内改动，跳过"
@@ -312,13 +347,13 @@ clean_projectcache() {
 }
 
 target_projectcache() {
-    local now roots root found d sz age
+    local now roots root found d sz age all=""
     dc_section projectcache
     PROJCACHE_TOTAL_KB=0; PROJCACHE_DEL_KB=0; PROJCACHE_DEL_LIST=""; PROJ_TOP=""
     PROJCACHE_N=0; PROJCACHE_DEL_N=0; PROJCACHE_SKIP_TREE=0
     now=$(date +%s)
-    say "  扫描根: ${PROJECT_ROOTS}（--projects-roots 可改；整目录删，只处理 ${PROJECTCACHE_AGE_DAYS} 天前未改动的目录）"
-    roots=$(project_roots_list)
+    say "  扫描根: ${PROJECT_ROOTS}（--projects-roots 可改；自动加入其下发现的 linked worktree 根；整目录删，只处理 ${PROJECTCACHE_AGE_DAYS} 天前未改动的目录）"
+    roots=$(dc_project_scan_roots_list)
     if [[ -z "$roots" ]]; then
         say "  ⚠️ 扫描根都不存在，跳过"
         STEP_TOTAL_KB=0; STEP_DEL_KB=0
@@ -332,38 +367,41 @@ target_projectcache() {
         [[ -d "$root" ]] || continue
         found=$(run_timeout "$DC_TIMEOUT_FIND" find "$root" -maxdepth 7 -type d \
             \( "${PROJCACHE_NAMES[@]}" \) -prune -print 2>/dev/null) || true
-        while IFS= read -r d; do
-            [[ -n "$d" ]] || continue
-            [[ -d "$d" ]] || continue
-            sz=$(du_kb "$d")
-            [[ "$sz" -ge "$PROJ_MIN_KB" ]] || continue
-            PROJCACHE_N=$((PROJCACHE_N + 1))
-            PROJCACHE_TOTAL_KB=$((PROJCACHE_TOTAL_KB + sz))
-            age=$(proj_age_days "$d" "$now")
-            if [[ -z "$age" ]]; then
-                proj_top "$sz" "${d#"$HOME"/}" "mtime 读取失败，跳过"
-                continue
-            fi
-            if keep_matches "$d"; then
-                proj_top "$sz" "${d#"$HOME"/}" "保留：--projects-keep"
-                continue
-            fi
-            if [[ "$age" -lt "$PROJECTCACHE_AGE_DAYS" ]]; then
-                proj_top "$sz" "${d#"$HOME"/}" "${age} 天内有改动，跳过"
-                continue
-            fi
-            # ① 树内活跃度：缓存可能刚被一次构建写入（mtime 却是旧的）
-            if tree_active "$d" "$PROJECTCACHE_AGE_DAYS"; then
-                PROJCACHE_SKIP_TREE=$((PROJCACHE_SKIP_TREE + 1))
-                proj_top "$sz" "${d#"$HOME"/}" "目录 ${age} 天未改动，但树内有 ${PROJECTCACHE_AGE_DAYS} 天内改动，跳过"
-                continue
-            fi
-            PROJCACHE_DEL_KB=$((PROJCACHE_DEL_KB + sz))
-            PROJCACHE_DEL_N=$((PROJCACHE_DEL_N + 1))
-            PROJCACHE_DEL_LIST="${PROJCACHE_DEL_LIST}${d}"$'\n'
-            proj_top "$sz" "${d#"$HOME"/}" "${age} 天未改动，可删"
-        done < <(printf '%s\n' "$found")
+        [[ -n "$found" ]] && all="${all}${found}"$'\n'
+        found=$(proj_signature_cache_dirs "$root" 7)
+        [[ -n "$found" ]] && all="${all}${found}"$'\n'
     done < <(printf '%s\n' "$roots")
+    while IFS= read -r d; do
+        [[ -n "$d" ]] || continue
+        [[ -d "$d" ]] || continue
+        sz=$(du_kb "$d")
+        [[ "$sz" -ge "$PROJ_MIN_KB" ]] || continue
+        PROJCACHE_N=$((PROJCACHE_N + 1))
+        PROJCACHE_TOTAL_KB=$((PROJCACHE_TOTAL_KB + sz))
+        age=$(proj_age_days "$d" "$now")
+        if [[ -z "$age" ]]; then
+            proj_top "$sz" "${d#"$HOME"/}" "mtime 读取失败，跳过"
+            continue
+        fi
+        if keep_matches "$d"; then
+            proj_top "$sz" "${d#"$HOME"/}" "保留：--projects-keep"
+            continue
+        fi
+        if [[ "$age" -lt "$PROJECTCACHE_AGE_DAYS" ]]; then
+            proj_top "$sz" "${d#"$HOME"/}" "${age} 天内有改动，跳过"
+            continue
+        fi
+        # ① 树内活跃度：缓存可能刚被一次构建写入（mtime 却是旧的）
+        if tree_active "$d" "$PROJECTCACHE_AGE_DAYS"; then
+            PROJCACHE_SKIP_TREE=$((PROJCACHE_SKIP_TREE + 1))
+            proj_top "$sz" "${d#"$HOME"/}" "目录 ${age} 天未改动，但树内有 ${PROJECTCACHE_AGE_DAYS} 天内改动，跳过"
+            continue
+        fi
+        PROJCACHE_DEL_KB=$((PROJCACHE_DEL_KB + sz))
+        PROJCACHE_DEL_N=$((PROJCACHE_DEL_N + 1))
+        PROJCACHE_DEL_LIST="${PROJCACHE_DEL_LIST}${d}"$'\n'
+        proj_top "$sz" "${d#"$HOME"/}" "${age} 天未改动，可删"
+    done < <(printf '%s\n' "$all" | awk 'NF && !seen[$0]++')
     say "  命中 ${PROJCACHE_N} 个编译缓存目录（≥$((PROJ_MIN_KB / 1024)) MB），合计 $(human "$PROJCACHE_TOTAL_KB")；其中可删（≥${PROJECTCACHE_AGE_DAYS} 天未改动且树内无新动静）$(human "$PROJCACHE_DEL_KB")"
     [[ "$PROJCACHE_N" -gt 0 ]] && { say "  最大子项（按可删量）:"; proj_show_top 12; }
     [[ "$PROJCACHE_SKIP_TREE" -gt 0 ]] && say "  ⏭ ${PROJCACHE_SKIP_TREE} 个目录树内有 ${PROJECTCACHE_AGE_DAYS} 天内改动，跳过"

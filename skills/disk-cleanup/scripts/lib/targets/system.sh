@@ -216,6 +216,46 @@ VF_DIR=""
 VF_AGE_DAYS=7
 VF_GO_AGE_DAYS=1
 
+# vf_go_cache_dirs <T 目录>：可整棵删的 Go build cache 顶层目录（NUL 分隔）。
+# 名字是 go-build* 的历史写法，或名字任意但内容命中 GOCACHE 指纹（如 tmp.XXXXXX）。
+# 目录自身 mtime 过阈值 + 树内无近 ${VF_GO_AGE_DAYS} 天写入，缺一不可。
+vf_go_cache_dirs() {
+    local t="${1:-}" p
+    [[ -n "$t" && -d "$t" ]] || return 0
+    while IFS= read -r -d '' p; do
+        [[ -d "$p" ]] || continue
+        if [[ "${p##*/}" == go-build* ]] || dc_is_go_build_cache "$p"; then
+            tree_active "$p" "$VF_GO_AGE_DAYS" && continue
+            printf '%s\0' "$p"
+        fi
+    done < <(run_timeout "$DC_TIMEOUT_FIND" find "$t" -mindepth 1 -maxdepth 1 \
+        -type d -mtime +"$VF_GO_AGE_DAYS" -print0 2>/dev/null)
+}
+
+# vf_module_cache_dirs <C/clang 目录>：可整棵删的 clang ModuleCache 顶层目录（NUL 分隔）。
+vf_module_cache_dirs() {
+    local c="${1:-}" p
+    [[ -n "$c" && -d "$c" ]] || return 0
+    while IFS= read -r -d '' p; do
+        [[ -d "$p" ]] || continue
+        tree_active "$p" "$VF_GO_AGE_DAYS" && continue
+        printf '%s\0' "$p"
+    done < <(run_timeout "$DC_TIMEOUT_FIND" find "$c" -mindepth 1 -maxdepth 1 \
+        -type d -name 'ModuleCache' -mtime +"$VF_GO_AGE_DAYS" -print0 2>/dev/null)
+}
+
+# vf_union_kb <目录生成函数> [参数...]：整棵删的目录合计，扣掉已被 7 天文件口径计入的旧文件，避免重复计数。
+vf_union_kb() {
+    local producer="$1" kb=0 p sz old
+    shift
+    while IFS= read -r -d '' p; do
+        sz=$(du_kb "$p")
+        old=$(subset_kb "$p" "$VF_AGE_DAYS")
+        kb=$((kb + sz - old))
+    done < <("$producer" "$@")
+    printf '%s' "$kb"
+}
+
 find_user_varfolders() {
     local uid d u
     uid=$(id -u 2>/dev/null)
@@ -239,18 +279,16 @@ clean_varfolders() {
     # 所以列出来逐条走漏斗，而不是靠 find 的浅层删除。
     dc_delete_paths_stdin < <(run_timeout "$DC_TIMEOUT_FIND" find "$VF_DIR/X" -mindepth 1 -maxdepth 1 \
         \( -name '*code_sign_clone*' -o -mtime +"$VF_AGE_DAYS" \) -print0 2>/dev/null)
-    # T/go-build*：同样是顶层目录，超 ${VF_GO_AGE_DAYS} 天整棵删
-    dc_delete_paths_stdin < <(run_timeout "$DC_TIMEOUT_FIND" find "$VF_DIR/T" -mindepth 1 -maxdepth 1 \
-        -type d -name 'go-build*' -mtime +"$VF_GO_AGE_DAYS" -print0 2>/dev/null)
+    # T/Go build cache：顶层目录，按名字或 GOCACHE 指纹认；超 ${VF_GO_AGE_DAYS} 天整棵删
+    dc_delete_paths_stdin < <(vf_go_cache_dirs "$VF_DIR/T")
     # C/clang/ModuleCache：编译模块缓存，整棵可再生（Xcode/clang 会重建）；同一档年龄
-    dc_delete_paths_stdin < <(run_timeout "$DC_TIMEOUT_FIND" find "$VF_DIR/C/clang" -mindepth 1 -maxdepth 1 \
-        -type d -name 'ModuleCache' -mtime +"$VF_GO_AGE_DAYS" -print0 2>/dev/null)
+    dc_delete_paths_stdin < <(vf_module_cache_dirs "$VF_DIR/C/clang")
     STEP_NOTE="$(dc_deleted_summary)"
     [[ "$DC_DEL_FAILS" -eq 0 && "$DC_DEL_TIMEOUT" -eq 0 ]]
 }
 
 target_varfolders() {
-    local total del denied whole
+    local total del denied whole go_kb clang_kb
     dc_section varfolders
     VF_DIR=$(find_user_varfolders)
     if [[ -z "$VF_DIR" ]]; then
@@ -258,22 +296,24 @@ target_varfolders() {
         return 0
     fi
     total=$(du_kb "$VF_DIR")
-    # 测量与删除谓词一致：T/C 按 mtime 求文件大小；X 与 go-build 按「会被整删的顶层条目」du 求和
+    go_kb=$(vf_union_kb vf_go_cache_dirs "$VF_DIR/T")
+    clang_kb=$(vf_union_kb vf_module_cache_dirs "$VF_DIR/C/clang")
+    # 测量与删除谓词一致：T/C 按 mtime 求文件大小；X 与 go-build/clang 按「会被整删的顶层条目」du 求和；
+    # go/clang 的整删量已扣掉被 7 天文件口径计入的旧文件，避免重复计数
     del=$(( $(subset_kb "$VF_DIR/T" "$VF_AGE_DAYS") + $(subset_kb "$VF_DIR/C" "$VF_AGE_DAYS") \
         + $(sys_top_kb "$VF_DIR/X" "(" -name '*code_sign_clone*' -o -mtime +"$VF_AGE_DAYS" ")") \
-        + $(sys_top_kb "$VF_DIR/T" -type d -name 'go-build*' -mtime +"$VF_GO_AGE_DAYS") \
-        + $(sys_top_kb "$VF_DIR/C/clang" -type d -name 'ModuleCache' -mtime +"$VF_GO_AGE_DAYS") ))
+        + go_kb + clang_kb ))
     denied=$(denied_count "$VF_DIR")
     whole=$(du_kb /var/folders)
     say "  当前用户容器目录: ${VF_DIR}（uid $(id -u 2>/dev/null)）"
-    say "  目录总量: $(human "$total") / 本次可删（T/C/X 超 ${VF_AGE_DAYS} 天 + go-build/clang ModuleCache 超 ${VF_GO_AGE_DAYS} 天，顶层条目实测）: $(human "$del")"
+    say "  目录总量: $(human "$total") / 本次可删（T/C/X 超 ${VF_AGE_DAYS} 天 + go-build/Go build cache 指纹与 clang ModuleCache 超 ${VF_GO_AGE_DAYS} 天，顶层条目实测）: $(human "$del")"
     say "  参考：/var/folders 全量占用 $(human "$whole")（含他人沙箱，仅当前用户部分可读、可清）"
     [[ "$denied" -gt 0 ]] && say "  ⚠️ ${denied} 个条目因权限未计入"
     STEP_TOTAL_KB="$total"
     STEP_DEL_KB="$del"
     STEP_PATH="$VF_DIR"
     STEP_SAMPLE=$(sys_sample_aged "$VF_DIR/T" "$VF_AGE_DAYS" 5)
-    PLAN_CMD="T/C 删超 ${VF_AGE_DAYS} 天的文件与空目录；X 删 *code_sign_clone* 与超 ${VF_AGE_DAYS} 天的顶层条目；T/go-build* 与 C/clang/ModuleCache 删超 ${VF_GO_AGE_DAYS} 天的整棵目录（全部逐条走删除漏斗）"
+    PLAN_CMD="T/C 删超 ${VF_AGE_DAYS} 天的文件与空目录；X 删 *code_sign_clone* 与超 ${VF_AGE_DAYS} 天的顶层条目；T/go-build* 与 GOCACHE 签名的目录、C/clang/ModuleCache 删超 ${VF_GO_AGE_DAYS} 天的整棵目录（全部逐条走删除漏斗）"
     run varfolders "清理当前用户 /var/folders 的过期残留" clean_varfolders
 }
 

@@ -1,7 +1,7 @@
 caches	用户缓存 ~/Library/Caches	纯缓存目录整删；其余只删 1 天前未改动内容	0
 logs	用户日志 ~/Library/Logs	只删 7 天前的旧日志文件与因此变空的旧目录；保留 ~/Library/Logs 本身	0
 tmp	/tmp 临时目录	只删 1 天前的陈旧内容	1
-varfolders	/var/folders 当前用户容器残留	T/C 清 7 天以上；X 清代码签名残留与 7 天前目录；go-build 与 clang ModuleCache 清 1 天以上	0
+varfolders	/var/folders 当前用户容器残留	T/C 清 7 天以上；X 清代码签名残留与 7 天前目录；go-build 或 GOCACHE 指纹目录与 clang ModuleCache 清 1 天以上	0
 snapshots	Time Machine 本地快照	tmutil thinlocalsnapshots（回滚粒度变粗，系统会重建）	1
 trash	废纸篓	清空，清后不可恢复	0
 systemlogs	系统日志缓存 /Library/Logs/DiagnosticReports 与 /private/var/log	7 天前的崩溃报告与系统日志；单批不超过 5 条	1
@@ -23,7 +23,7 @@ groupcontainers	Group Containers 内的缓存	~/Library/Group Containers/*/Libra
 agentversions	AI agent 旧版本堆叠	Claude Code / Cursor Agent / Copilot 的 versions 保留 2 份与活跃软链指向的那份	0
 halfdownloads	未完成的下载	~/Downloads 下 *.download/*.crdownload/*.part；30 天未动、树内无近期改动、无进程占用	0
 installers	安装包残留	.dmg/.pkg/.iso/.xip/.zip 且 >100MB、30 天未动（~/Downloads 与 ~/Desktop）	0
-projects	项目构建产物（node_modules 等）	只处理 30 天前未改动的构建产物目录；树内仍有近期改动则跳过（需重新 build）	0
-dshtmp	项目内 .dsh/tmp 过程产物	只清空 */.dsh/tmp 的内容、保留目录；--dshtmp-age-days 默认 0（全部可删）	0
-projectcache	项目内编译缓存	.gocache/.tmp-gocache/.dsh/gocache/.pnpm-store/.corepack 整目录删；默认 3 天	0
+projects	项目构建产物（node_modules 等）	只处理 30 天前未改动的构建产物目录；树内仍有近期改动则跳过（含 linked worktree，需重新 build）	0
+dshtmp	项目内 .dsh/tmp 过程产物	只清空 */.dsh/tmp 的内容、保留目录；含 linked worktree 根；--dshtmp-age-days 默认 0（全部可删）	0
+projectcache	项目内编译缓存	项目内编译缓存：.gocache/.tmp-gocache*/.tmp/gocache/.tmp-gomodcache/.pnpm-store/.corepack + Go 缓存指纹，整目录删；默认 3 天	0
 orphans	已卸载 App 残留（只报告）	A 档=三根+反向 DNS 名+30 天无改动且过归属证明；B 档=其余根（低置信）	0

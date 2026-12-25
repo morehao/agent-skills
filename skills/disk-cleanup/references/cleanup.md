@@ -52,7 +52,7 @@ bash skills/disk-cleanup/scripts/mac_cleanup.sh --history --limit 20
 | `--orphans-age-days <N>` | 残留「多少天无改动」判定，默认 30 |
 | `--cache-age-days <N>` | `caches` 的 mtime 阈值，默认 1 天 |
 | `--log-age-days <N>` | `logs` 的 mtime 阈值，默认 7 天 |
-| `--projects-roots <路径>` | `projects`/`dshtmp`/`projectcache` 扫描根，默认 `$HOME/Documents`（可用 `PROJECT_ROOTS` 环境变量预置） |
+| `--projects-roots <路径>` | `projects`/`dshtmp`/`projectcache` 扫描根，默认 `$HOME/Documents`（可用 `PROJECT_ROOTS` 环境变量预置；其下发现的 linked worktree 根会自动并入） |
 | `--projects-keep <路径>` | 保留某个项目路径，可重复传，三个项目类编码都生效 |
 | `--projects-age-days <N>` | `projects` 年龄阈值，默认 30 |
 | `--dshtmp-age-days <N>` | `dshtmp` 年龄阈值，默认 0（= 全部可删） |
@@ -72,7 +72,7 @@ bash skills/disk-cleanup/scripts/mac_cleanup.sh --history --limit 20
 | `caches` | 用户缓存 `~/Library/Caches`：纯缓存目录整删，其余只删 1 天前未改动内容 | [macos-system.md](macos-system.md) |
 | `logs` | `~/Library/Logs`：7 天前的旧日志文件与因此变空的旧目录 | [macos-system.md](macos-system.md) |
 | `tmp` | `/private/tmp`：1 天前的陈旧内容（sudo） | [macos-system.md](macos-system.md) |
-| `varfolders` | `/var/folders` 当前用户容器残留 | [macos-system.md](macos-system.md) |
+| `varfolders` | `/var/folders` 当前用户容器残留（含 `go-build*` 与 GOCACHE 指纹目录） | [macos-system.md](macos-system.md) |
 | `snapshots` | Time Machine 本地快照（sudo） | [macos-system.md](macos-system.md) |
 | `trash` | 废纸篓，清后不可恢复 | [macos-system.md](macos-system.md) |
 | `systemlogs` | `/Library/Logs/DiagnosticReports` 与 `/private/var/log`，7 天前、单批 ≤5 条（sudo） | [macos-system.md](macos-system.md) |
@@ -94,9 +94,9 @@ bash skills/disk-cleanup/scripts/mac_cleanup.sh --history --limit 20
 | `homebrew` | `brew cleanup --prune=all` + `autoremove` | [tools/homebrew-cocoapods.md](tools/homebrew-cocoapods.md) |
 | `cocoapods` | CocoaPods 缓存 | [tools/homebrew-cocoapods.md](tools/homebrew-cocoapods.md) |
 | `docker` | `docker system prune -a`（不缩小 Docker.raw） | [tools/docker.md](tools/docker.md) |
-| `projects` | 项目构建产物（`node_modules`/`dist`/`build` 等，默认 30 天） | [project-artifacts.md](project-artifacts.md) |
-| `dshtmp` | 项目内 `*/.dsh/tmp` 的内容（保留目录本身） | [project-artifacts.md](project-artifacts.md) |
-| `projectcache` | 项目内编译缓存（`.gocache`/`.pnpm-store` 等，默认 3 天） | [project-artifacts.md](project-artifacts.md) |
+| `projects` | 项目构建产物（`node_modules`/`dist`/`build` 等，默认 30 天，含 linked worktree） | [project-artifacts.md](project-artifacts.md) |
+| `dshtmp` | 项目内 `*/.dsh/tmp` 的内容（保留目录本身，含 linked worktree） | [project-artifacts.md](project-artifacts.md) |
+| `projectcache` | 项目内编译缓存（名字 + GOCACHE/GOMODCACHE 指纹，含 linked worktree，默认 3 天） | [project-artifacts.md](project-artifacts.md) |
 | `orphans` | 已卸载 App 残留（**只报告**，删除认 `--orphans-delete`） | [orphans.md](orphans.md) |
 
 > 「—」表示该编码目前只有 `codes.tsv` 的一句话说明，没有单独分篇；`--list` 原样输出那句话。
@@ -213,6 +213,6 @@ stdout 是**单个** JSON 对象；`--json` 下所有进度与外部命令输出
 ## 已知边界
 
 - 只处理白名单里的路径。新出现的大户先用 `--top` 定位、确认可再生，再谈加编码；不要在任务里临时 `rm -rf`。
-- 不在 `--projects-roots` 下的项目不会被扫到；全盘扫 `node_modules`、`.dsh/tmp` 既慢又容易误伤，刻意不做。
+- 不在 `--projects-roots` 下的项目不会被扫到（它下面自动发现的 linked worktree 根会并入）；全盘扫 `node_modules`、`.dsh/tmp` 既慢又容易误伤，刻意不做。
 - 不处理「可清除空间」、睡眠镜像、APFS 快照策略、云盘与外接盘的 `.Trashes`。
 - 口径细节（只统计文件、硬链接各计一次、TCC 拒绝条目单独计数）见 [macos-system.md](macos-system.md)。

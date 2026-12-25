@@ -10,7 +10,7 @@
 | `logs` | `~/Library/Logs` | 只删 7 天前的文件，以及因此变空的旧目录（删除同样经统一漏斗，不用 `find -delete`）；保留 `~/Library/Logs` 本身 | 否 | 基本无感 |
 | `systemlogs` | `/Library/Logs/DiagnosticReports`、`/private/var/log` | 只删 7 天前的崩溃报告与系统日志，单批不超过 5 条 | **是** | 无（系统会重建） |
 | `tmp` | `/private/tmp` | 只删 1 天前的陈旧内容 | **是** | 运行中程序的临时文件会重建 |
-| `varfolders` | 当前用户 `/var/folders` 容器 | `T`/`C` 清 7 天以上；`X` 清 `*code_sign_clone*` 与 7 天前的顶层条目；`T/go-build*` 与 `C/clang/ModuleCache` 清 1 天前的顶层目录（编译缓存，整棵可再生） | 否 | 无 |
+| `varfolders` | 当前用户 `/var/folders` 容器 | `T`/`C` 清 7 天以上；`X` 清 `*code_sign_clone*` 与 7 天前的顶层条目；`T/go-build*` 或**内容命中 GOCACHE 指纹**的顶层目录与 `C/clang/ModuleCache` 清 1 天前的顶层目录（编译缓存，整棵可再生） | 否 | 无 |
 | `snapshots` | Time Machine 本地快照 | 存在快照时 `tmutil thinlocalsnapshots / 999999999999 4` | **是** | 回滚粒度变粗，系统会重建 |
 | `trash` | `~/.Trash` | 清空（含隐藏项，`-print0` 遍历） | 否 | **不可恢复** |
 | `appcache` | `~/Library/Application Support/*/{Cache,GPUCache,Code Cache,CachedData,CachedExtensionVSIXs,Service Worker/CacheStorage,…}` | 整目录删，<10 MB 不入清单 | 否 | app 首次启动重建缓存；不动配置/登录态 |
@@ -29,7 +29,7 @@
 
 - **现状**：这 8 个编码本身就按「清理动作」划分，粒度合理，无需按工具拆分。
 - **终局（第 2 期不涉及）**：保持不变。
-- 说明：Go 的 `/var/folders/T/go-build*` 也在此编码，工具视角见 [tools/go.md](tools/go.md)；`Toolcache` 白名单里的浏览器/无头运行时缓存（`ms-playwright`、`Cypress`、`puppeteer`、`electron`、`codex-runtimes`）见下「其他可再生缓存」。
+- 说明：Go 的 `/var/folders/T/go-build*` 与内容命中 GOCACHE 指纹的顶层目录（常见名字 `tmp.XXXXXX`）也在此编码，工具视角见 [tools/go.md](tools/go.md)；`Toolcache` 白名单里的浏览器/无头运行时缓存（`ms-playwright`、`Cypress`、`puppeteer`、`electron`、`codex-runtimes`）见下「其他可再生缓存」。
 
 ## 其他可再生缓存（归 `node`）
 
@@ -64,12 +64,13 @@ Chrome 的缓存在 `~/Library/Caches/Google/Chrome`，不在 `~/Library/Caches`
 
 这里混有当前用户与系统/其他用户的沙箱数据。脚本通过 `stat -f '%u'` 找出 **owner uid == 当前登录用户** 的那个容器目录（如 `/var/folders/_w/<hash>`），只清它下面的：
 
-- `T` / `C`：7 天以上的过期缓存（`find -mindepth 1 -mtime +7 -delete`）；
+- `T` / `C`：7 天以上的过期缓存文件，以及因此变空的旧目录；
 - `X`：顶层 `*code_sign_clone*` 代码签名残留（应用更新会自动重建）与 7 天前的顶层条目，逐个 `rm -rf --`；
-- `T/go-build*`：顶层 Go 编译缓存目录（1 天前），同样 `rm -rf --`。
+- `T/go-build*` 或**内容命中 GOCACHE 指纹**的顶层目录：1 天前、且树内没有近 1 天写入，整棵删。GOCACHE 指纹是「顶层至少 16 个 `00`–`ff` 十六进制分片目录 + 浅层有一个 `*-a` 元数据文件、首行以 `v1 ` 开头」，不看目录名——所以 `tmp.XXXXXX` 这种 Go 实际生成的临时缓存名也能认出来；
+- `C/clang/ModuleCache`：1 天前、树内无近期写入，整棵删（同上）。
 
-「本次可删」按与删除谓词一致的口径量：`T`/`C` 用 `-type f` 求和，`X` 与 `go-build` 按**顶层条目** `du -sk` 求和，
-避免「报的可删量与实际删除对不上」。
+「本次可删」按与删除谓词一致的口径量：`T`/`C` 用 `-type f` 求和，`X` 与 Go/clang 缓存按**顶层条目** `du -sk` 求和；
+整棵删的目录会扣掉已被 7 天文件口径计入的旧文件，避免重复计数。
 
 系统/他人沙箱（`_zz` 下的 WebKit、ScreenTime 等受 TCC 保护）会被跳过，既不误删，也不刷 `Operation not permitted` 噪音。
 

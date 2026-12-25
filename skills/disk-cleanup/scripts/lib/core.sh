@@ -133,6 +133,32 @@ project_roots_list() {
     return 0
 }
 
+# dc_project_scan_roots_list：项目类编码真正要扫的根。
+# 除了 --projects-roots，还加入它下面发现的 linked worktree（.git 是文件的独立工作树）：
+# 它们各自是一条独立的工作树，缓存深度必须从「worktree 根」算，而不是从 ~/Documents 算。
+# 只扫 .git 文件（不是所有 .git 目录），否则会把几百个主仓库也当独立根、平白放大扫描量。
+# 只读 find；输出已去重（保留首次出现顺序）。
+dc_project_scan_roots_list() {
+    local base root gitp d out=""
+    base=$(project_roots_list)
+    [[ -n "$base" ]] || return 0
+    out="$base"
+    while IFS= read -r root; do
+        [[ -n "$root" && -d "$root" ]] || continue
+        while IFS= read -r gitp; do
+            d=${gitp%/.git}
+            [[ -n "$d" && -d "$d" ]] || continue
+            out="${out}
+${d}"
+        done < <(run_timeout "$DC_TIMEOUT_FIND" find "$root" -maxdepth 12 \
+            \( -type d \( -name node_modules -o -name .venv -o -name .git \) -prune \) -o \
+            \( -type f -name .git -print \) 2>/dev/null)
+    done <<EOF
+$base
+EOF
+    printf '%s\n' "$out" | awk 'NF && !seen[$0]++'
+}
+
 alnum_only_var() {
     local v="${1:-}"
     case "$v" in [A-Za-z_]*) ;; *) return 1 ;; esac
