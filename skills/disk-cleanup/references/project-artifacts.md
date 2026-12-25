@@ -1,6 +1,6 @@
 # 项目层产物（projects / dshtmp / projectcache）
 
-> 覆盖编码：`projects`、`dshtmp`、`projectcache`。三者共用扫描根（`--projects-roots`，默认 `~/Documents`，可冒号分隔多个）与排除名单（`--projects-keep`），都是 `-maxdepth` + `-prune`，只处理可再生数据。这三项**跨工具**（Go/pnpm/前端构建产物都会命中），所以不拆进单个工具文档。
+> 覆盖编码：`projects`、`dshtmp`、`projectcache`。三者共用扫描根（`--projects-roots`，默认 `~/Documents`，可冒号分隔多个）+ 其下自动发现的 linked worktree 根（见下）与排除名单（`--projects-keep`），都是 `-maxdepth` + `-prune`，只处理可再生数据。这三项**跨工具**（Go/pnpm/前端构建产物都会命中），所以不拆进单个工具文档。
 
 ## 编码与策略
 
@@ -8,7 +8,7 @@
 |---|---|---|---|---|
 | `projects` | `--projects-roots`（默认 `~/Documents`）下的 `node_modules`、`dist`、`build`、`.next`、`.turbo`、`.venv`、`target`、`Pods` 等 | 只处理 ≥ `--projects-age-days`（默认 30 天）未改动的目录，<50 MB 不入清单；**树内**（`tree_active`）有近期文件则跳过；`dist`/`build` 里还有 git 跟踪的文件则跳过；嵌套仓库跳过 | 否 | 需重新 install/build |
 | `dshtmp` | 项目内 `**/.dsh/tmp` 过程产物（只在 `--projects-roots` 下扫） | 只清空内容、**保留 `.dsh/tmp` 目录本身**；`--dshtmp-age-days`（默认 0 天 = 全部可删）；<10 MB 不入清单；`docs/` 不动 | 否 | 过程产物消失，需要时重新生成 |
-| `projectcache` | 项目内编译缓存：`.gocache`、`.tmp-gocache`、`.dsh/gocache`、`.pnpm-store`、`.corepack` | 整目录删；`--projectcache-age-days`（默认 3 天）；<50 MB 不入清单 | 否 | 下次构建/install 重跑 |
+| `projectcache` | 项目内编译缓存：`.gocache`、`.tmp-gocache*`、`.tmp/gocache`、`.tmp/gomodcache`、`.tmp-gomodcache`、`.dsh/gocache`、`.pnpm-store`、`.corepack`，以及**内容命中 GOCACHE / GOMODCACHE 指纹**的目录 | 整目录删；`--projectcache-age-days`（默认 3 天）；<50 MB 不入清单 | 否 | 下次构建/install 重跑 |
 
 ## 编码归属：现状 → 终局
 
@@ -26,6 +26,16 @@
 - 用户要保住某个项目：`--projects-keep <绝对路径>`（可重复传）；
 - 报告要给「路径 + 大小 + 多少天未改动 + 被哪条守卫跳过」，用户据此勾选；删除后需要重新 install/build，必须写进回执；
 - `dist`/`build` 这类名字在非项目目录也可能出现，所以阈值与根目录限制不能放宽成「全盘扫」。
+
+## linked worktree 根（自动加入）
+
+项目类三个编码的扫描根来自 `dc_project_scan_roots_list`：`--projects-roots` 那些根，**加上**它们下面发现的 linked worktree 根。
+
+- **发现方式**：在根下 `find -maxdepth 12` 找 `.git` **文件**（linked worktree / submodule 的 gitlink），父目录就是独立工作树根。**主仓库的 `.git` 目录不加入**（本机有几百个主仓库，逐个当扫描根只会平白放大扫描量，且它们本来就在 base 根覆盖内）。
+- **深度从 worktree 根算**：`worktree/backend/.cache/go-build`、`worktree/.dsh/tmp`、`worktree/node_modules` 不再被「从 `~/Documents` 数 maxdepth 6/7」的旧口径漏掉。
+- **去重**：同一个候选可能同时从 base 根与 worktree 根命中，候选按路径去重后再计量，不会算两遍。
+- **不动工作树内容**：worktree 里的 `public/` 之类资产副本不在 `PROJ_NAMES` / `PROJCACHE_NAMES` / 签名里，不会进候选。
+- 年龄阈值、`tree_active`、`--projects-keep` 与 `projects` 的 git 追踪 / 嵌套仓库守卫对 worktree 同样生效。
 
 ## 三条新守卫（v2）
 
@@ -50,13 +60,13 @@ git -C <待删目录> ls-files                          # 非空 = 目录里有�
 
 ## `dshtmp` / `projectcache`：项目内的过程产物与编译缓存
 
-两者与 `projects` 共用扫描根（`--projects-roots`，默认 `~/Documents`，可冒号分隔多个）与排除名单（`--projects-keep`），
-都是 `-maxdepth 7` + `-prune`，都只处理可再生数据：
+两者与 `projects` 共用扫描根（`--projects-roots` + 自动发现的 linked worktree 根）与排除名单（`--projects-keep`），
+都以每个扫描根为原点 `-maxdepth 7` + `-prune`，都只处理可再生数据：
 
 - **`dshtmp`**：只命中 `*/.dsh/tmp`，**只清空内容、保留 `.dsh/tmp` 目录本身**；同级的 `~/Documents/**/.dsh/docs`
   是用户文档，**不动**。删除前先 `chmod -R u+w`（Go 模块缓存等只读条目），删后回读确认目录仍在且为空。
   `<10 MB` 不进清单；`--dshtmp-age-days`（默认 0 天）为 0 表示全部可删，`N>0` 时只删 ≥ N 天未改动的，其余标「N 天内有改动，跳过」。
-- **`projectcache`**：命中 `.gocache`、`.tmp-gocache`、`.dsh/gocache`、`.pnpm-store`、`.corepack`，整目录删
+- **`projectcache`**：命中 `.gocache`、`.tmp-gocache*`、`.tmp/gocache`、`.tmp/gomodcache`、`.tmp-gomodcache`、`.dsh/gocache`、`.pnpm-store`、`.corepack`，另按**内容签名**找名字不认识的 Go 缓存：GOCACHE（顶层 ≥16 个 `00`–`ff` 十六进制分片 + 浅层 `*-a` 元数据首行 `v1 `）、GOMODCACHE（`cache/download/**/*.ziphash`）。整目录删
   （`node_modules/.pnpm-store` 也会被 `-name .pnpm-store` 命中，属预期）。`<50 MB` 不进清单；
   `--projectcache-age-days`（默认 3 天）才判定年龄，删除同样先 `chmod -R u+w`。
 - 删除代价：过程产物消失后需要时重新生成；编译缓存没了下次构建/install 重跑，可再重建，不影响源码。
@@ -64,5 +74,5 @@ git -C <待删目录> ls-files                          # 非空 = 目录里有�
 ## 注意事项
 
 - 不在 `--projects-roots` 下的项目不会被扫到；全盘扫 `node_modules`、`.dsh/tmp` 既慢又容易误伤，刻意不做。
-- `dshtmp` 只清 `*/.dsh/tmp` 内容，`.dsh/docs` 等用户文档目录不动；`projectcache` 只认上述几个名字，其它编译缓存（`node_modules/.cache`、`target` 等）归 `projects` 或不在覆盖范围。
+- `dshtmp` 只清 `*/.dsh/tmp` 内容，`.dsh/docs` 等用户文档目录不动；`projectcache` 认上述名字与 Go 缓存签名，其它编译缓存（`node_modules/.cache`、`target` 等）归 `projects` 或不在覆盖范围。
 - 工具视角：Go 的 `.gocache`/`.pnpm-store` 见 [tools/go.md](tools/go.md)、[tools/node.md](tools/node.md)。
