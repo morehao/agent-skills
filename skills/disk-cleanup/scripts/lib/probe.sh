@@ -6,6 +6,73 @@ _DC_PROBE_LOADED=1
 
 DC_LSOF_MODE=""
 
+# ---------- lsof 全量快照（在用判定提速） ----------
+# 逐条 `lsof -- <path>` 的贵在「起进程 + 遍历所有进程」，查 1 个路径和查 2 万个一样贵
+# （实测：1 次全量 lsof -nP -F pn 0.23s，逐条一次 0.19s；batching 2 万文件差 3 个数量级）。
+# 所以一轮清理里只做一次全量枚举，把「此刻所有被打开的路径」存到快照文件，
+# is_path_in_use 先 grep 快照；快照过期（TTL）就重刷一次。
+# 语义与逐条 lsof 相同（「现在有没有进程开着它」），区别只是判定时点统一为快照那一刻；
+# TTL 内的判定是同一瞬间的事实，不是「过期很久的旧账」。
+DC_LSOF_SNAP_FILE=""
+DC_LSOF_SNAP_TS=0
+DC_LSOF_SNAP_TTL=${DC_LSOF_SNAP_TTL:-60}
+
+# dc_lsof_snapshot_load：生成/刷新全量快照。成功返回 0。
+# 快照文件内容：一行一个被打开的路径（lsof -F pn 的 n 行去掉 n/ 前缀），排序去重。
+# 失败（lsof 不可用 → none / 超时 / 空输出）返回 1，由调用方回退逐条 lsof。
+dc_lsof_snapshot_load() {
+    local mode out rc=0 f
+    probe_lsof_mode >/dev/null
+    mode="$DC_LSOF_MODE"
+    [[ "$mode" == "none" ]] && return 1
+    if [[ -z "$DC_LSOF_SNAP_FILE" ]]; then
+        # 固定目录、每次覆盖同名文件（不按 $$ 起名，免得 TMPDIR 里无限累积）；
+        # 目录不可写时退到 TMPDIR 根。快照不主动删（同 manifest 一样留在台账旁可追溯）。
+        local snapdir
+        snapdir="${TMPDIR:-/tmp}"
+        snapdir="${snapdir%/}/disk-cleanup-$(id -u 2>/dev/null || printf 0)"
+        mkdir -p -- "$snapdir" 2>/dev/null || snapdir="${TMPDIR:-/tmp}"
+        DC_LSOF_SNAP_FILE="$snapdir/lsof-snap.txt"
+    fi
+    f="$DC_LSOF_SNAP_FILE"
+    if [[ "$mode" == "sudo" ]]; then
+        out=$(run_timeout "$DC_TIMEOUT_QUERY" sudo -n lsof -nP -F pn 2>/dev/null) || rc=$?
+    else
+        out=$(run_timeout "$DC_TIMEOUT_QUERY" lsof -nP -F pn 2>/dev/null) || rc=$?
+    fi
+    # 超时按保守方向：生成失败 → 回退逐条 lsof（调用方处理），不当空闲
+    [[ "$rc" -eq 124 ]] && return 1
+    # lsof 失败（rc!=0）或压根没拿到任何被打开路径 → 不能当「无命中」的空快照
+    # （空快照会把所有文件都判空闲 = 把安全闸拆了）；按加载失败回退逐条 lsof。
+    if [[ "$rc" -ne 0 || -z "$out" ]]; then return 1; fi
+    # n 行形如 "n/abs/path"（n 后面紧跟绝对路径）；去掉前导 n 得 /abs/path，
+    # 与 is_path_in_use 收到的绝对路径可直接比较。
+    printf '%s\n' "$out" | awk '/^n\//{print substr($0,2)}' | sort -u >"$f" 2>/dev/null || return 1
+    # 一道兜底：awk 抽出来是 0 条（输出里根本没有 n 行）也要按加载失败处理
+    [[ -s "$f" ]] || return 1
+    DC_LSOF_SNAP_TS=$(date +%s)
+    return 0
+}
+
+# dc_lsof_snapshot_ensure：快照不存在或过期（TTL）就加载一次；返回 0 = 快照可用。
+dc_lsof_snapshot_ensure() {
+    local now
+    if [[ -n "$DC_LSOF_SNAP_FILE" && -f "$DC_LSOF_SNAP_FILE" ]]; then
+        now=$(date +%s)
+        if [[ $((now - DC_LSOF_SNAP_TS)) -lt $DC_LSOF_SNAP_TTL ]]; then
+            return 0
+        fi
+    fi
+    dc_lsof_snapshot_load
+}
+
+# dc_lsof_snapshot_hit <path>：0 = 快照里有这个路径（被打开）；1 = 没有。
+dc_lsof_snapshot_hit() {
+    local p="${1:-}"
+    [[ -n "$p" ]] || return 1
+    grep -Fqx -- "$p" "$DC_LSOF_SNAP_FILE" 2>/dev/null
+}
+
 # probe_lsof_mode：非 root 的 lsof 在 macOS 上会静默漏掉 root 进程（退出码 1、无诊断），
 # 所以先探一次能力，再决定用哪种调用方式。
 probe_lsof_mode() {
@@ -20,6 +87,8 @@ probe_lsof_mode() {
     if [[ "$rc" -eq 0 && -n "$out" ]]; then
         DC_LSOF_MODE="direct"
     else
+        # 上面的失败把 rc 留住了；不重置的话 sudo 成功也会被 rc!=0 判成 none
+        rc=0
         out=$(run_timeout "$DC_TIMEOUT_QUICK" sudo -n lsof -F pu -p 1 2>/dev/null) || rc=$?
         if [[ "$rc" -eq 0 && -n "$out" ]]; then
             DC_LSOF_MODE="sudo"
@@ -32,14 +101,25 @@ probe_lsof_mode() {
 
 # is_path_in_use <path>：0 = 正在被打开
 # 探测超时 → 当作在用（保守）；lsof 不可用 → 未知，不当在用但置 DC_PROBE_UNKNOWN。
+# 优先查全量快照（见上面的 dc_lsof_snapshot_*）；快照拿不到/过期且加载失败才回退逐条 lsof。
 is_path_in_use() {
     local p="${1:-}" mode rc=0 out
     [[ -e "$p" ]] || return 1
-    mode=$(probe_lsof_mode)
+    # 不能 mode=$(probe_lsof_mode)：那在子 shell 里跑，DC_LSOF_MODE 的缓存设不回来，
+    # 于是每调用一次都重新 probe（2 次 lsof 探针）——2 万文件就是 4 万次探针。
+    # 先在本 shell 调一次（缓存下来），再读 $DC_LSOF_MODE。
+    probe_lsof_mode >/dev/null
+    mode="$DC_LSOF_MODE"
     if [[ "$mode" == "none" ]]; then
         DC_PROBE_UNKNOWN=1
         return 1
     fi
+    # 快照优先：TTL 内复用，不逐条起 lsof
+    if dc_lsof_snapshot_ensure; then
+        dc_lsof_snapshot_hit "$p" && return 0
+        return 1
+    fi
+    # 快照加载失败（超时等）→ 回退逐条 lsof（原逻辑，保守语义不变）
     if [[ "$mode" == "sudo" ]]; then
         out=$(run_timeout "$DC_TIMEOUT_QUICK" sudo -n lsof -nP -F pn -- "$p" 2>/dev/null) || rc=$?
     else

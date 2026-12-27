@@ -361,6 +361,9 @@ dc_delete_aged() {
     [[ -e "$dir" ]] || { STEP_NOTE="路径不存在"; return 0; }
     existed=1
     dc_batch_reset
+    # 本轮一次性把「此刻所有被打开的路径」快照下来（0.23s）；之后 is_path_in_use
+    # 查快照而不再逐条起 lsof（2 万文件 ∶ 一次 0.19s/条 → 一次 0.23s）。
+    dc_lsof_snapshot_ensure >/dev/null 2>&1 || true
     # AppTranslocation 是 macOS 给「从下载目录直接运行」的 App 做的隔离副本，
     # 里面是**正在运行的 app 本体**（du 甚至会报 Result too large）。它不是临时垃圾，
     # 删了会让运行中的 app 当场崩；系统在 app 退出后会自己回收。
@@ -424,6 +427,7 @@ dc_delete_whole() {
 dc_delete_paths_stdin() {
     local use_sudo="${1:-0}" p
     dc_batch_reset
+    dc_lsof_snapshot_ensure >/dev/null 2>&1 || true
     while IFS= read -r -d '' p; do
         dc_batch_add "$p" "$use_sudo" >/dev/null 2>&1 || true
     done
