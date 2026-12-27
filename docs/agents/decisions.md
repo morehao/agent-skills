@@ -127,3 +127,28 @@
 
 - 上游把「题目 schema + 评分锚点」与渲染器解耦成可替换契约，且许可证允许内联；
 - 或本技能的维护成本连续两次超过「接上游 + 写一层适配」的成本。
+
+## 2026-12-27 · 「在用」判定改 lsof 全量快照 + TTL，不是逐条 lsof
+
+**结论**：`is_path_in_use` 改走「一次 `lsof -nP -F pn` 全量快照 + `grep -Fqx` 查表」，快照 TTL 60 秒（`DC_LSOF_SNAP_TTL`）过期就重刷。逐条 `lsof -- <path>` 只保留为快照加载失败时的回退。
+
+**背景**：`dc_batch_add` 对每个候选文件调一次 `lsof -nP -F pn -- <file>`。实测：单次 0.19 s，一次全量 `lsof -nP -F pn` 只 0.23 s 就拿到全部 ~7.9k 条被打开路径；`lsof` 的贵在「起进程 + 遍历所有进程」，查 1 个路径和查 2 万个一样贵。`/private/tmp/dsh-go-modcache` 一个目录 23,296 个文件 → 逐条 lsof 要 ~78 分钟（用户实际等了 52 分钟后中断）。
+
+**做法**：
+- `lib/probe.sh` 新增 `dc_lsof_snapshot_load` / `dc_lsof_snapshot_ensure` / `dc_lsof_snapshot_hit`；`is_path_in_use` 先 `dc_lsof_snapshot_ensure`，命中 `dc_lsof_snapshot_hit` → in-use，未命中 → 空闲。快照加载失败（超时 / lsof 不可用）→ 回退原来的逐条 lsof。
+- 快照文件：`${TMPDIR}/disk-cleanup-<uid>/lsof-snap.txt`（覆盖同名，不按 `$$` 累积），与 manifests 一样在台账旁可追溯，不主动删。
+- `dc_delete_aged` / `dc_delete_paths_stdin` 在 `dc_batch_reset` 后先 `dc_lsof_snapshot_ensure` 一次，整轮 2 万次 `is_path_in_use` 复用同一份快照。
+- 顺带修了两个既有 bug：
+  - `probe_lsof_mode` 的 sudo 分支不重置 `rc`，导致「非 root 第一次探针失败、sudo 探针成功」也被判成 `none`（这台机器上就是这么判的 → `is_path_in_use` 一直短路成 `DC_PROBE_UNKNOWN=1`）。
+  - `is_path_in_use` 用 `mode=$(probe_lsof_mode)` 在子 shell 里跑，`DC_LSOF_MODE` 的缓存设不回来 → 每次调用都重新 probe（2 次 lsof 探针），2 万文件就是 4 万次探针。改成先在本 shell 调一次再读 `$DC_LSOF_MODE`（`dc_lsof_snapshot_load` 同改）。实测 200 文件：10.4s → 2.6s。
+
+**语义差异（已接受）**：逐条 lsof 是「每个文件各自那一刻」；快照把判断时点统一为「快照那一刻」，同一 TTL 窗口内最多 60s 的陈旧。这与逐条 lsof 的语义相同（「现在有没有进程开着它」），差别只在判断时点一致；且 `lsof 不可用 → DC_PROBE_UNKNOWN=1` 的保守路径不变，超时同样回退逐条 lsof。
+
+**被判掉的备选**：
+| 备选 | 不过的判据 | 具体原因 |
+|---|---|---|
+| 逐条 lsof 不动 | — | 23k 文件 ~78 分钟，实际用不了 |
+| 跳过「在用」检查 | 安全 | 删正在被打开的文件会让程序出错；`lsof` 是脚本的安全闸 |
+| 只测目录不测文件 | — | 需要额外聚合逻辑，且命中路径过滤复杂；快照更直白 |
+
+**重新评估的触发条件**：TTL 60s 在极长单轮（>60s）里仍会重刷全量（0.23s，可忽略）；若快照与逐条差异被实测证明偏危险，再考虑缩 TTL 或按目录聚合。
